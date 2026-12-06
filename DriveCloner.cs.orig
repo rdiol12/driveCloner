@@ -1,0 +1,3813 @@
+// DriveCloner - copy a whole drive to another drive, or build a multi-boot USB with Ventoy.
+//
+// Needs:  Windows 10 / 11 (.NET Framework 4.5 or later, which is part of Windows).
+// Build:  csc /target:winexe /optimize+ /win32icon:app.ico /win32manifest:app.manifest
+//             /r:System.Management.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll
+//             /r:System.Windows.Forms.dll /r:System.Drawing.dll DriveCloner.cs
+//
+// Written for the C# 5 compiler in .NET Framework 4.x, so no newer language features are used.
+
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Management;
+using System.Net;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Principal;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using Microsoft.Win32.SafeHandles;
+
+[assembly: System.Reflection.AssemblyTitle("DriveCloner")]
+[assembly: System.Reflection.AssemblyProduct("DriveCloner")]
+[assembly: System.Reflection.AssemblyDescription("Clone a whole drive to another drive, or build a multi-boot USB with Ventoy")]
+[assembly: System.Reflection.AssemblyVersion("1.4.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.4.0.0")]
+
+namespace DriveCloner
+{
+    // ------------------------------------------------------------------------------------
+    //  Win32 calls (raw disk access is not possible through FileStream on .NET Framework)
+    // ------------------------------------------------------------------------------------
+    internal static class Native
+    {
+        public const uint GENERIC_READ = 0x80000000;
+        public const uint GENERIC_WRITE = 0x40000000;
+        public const uint FILE_SHARE_READ = 1;
+        public const uint FILE_SHARE_WRITE = 2;
+        public const uint OPEN_EXISTING = 3;
+
+        public const uint FSCTL_LOCK_VOLUME = 0x00090018;
+        public const uint FSCTL_SET_SPARSE = 0x000900C4;
+        public const uint IOCTL_DISK_GET_LENGTH_INFO = 0x0007405C;
+        public const uint IOCTL_DISK_UPDATE_PROPERTIES = 0x00070140;
+
+        public const uint ES_CONTINUOUS = 0x80000000;
+        public const uint ES_SYSTEM_REQUIRED = 0x00000001;
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        public static extern SafeFileHandle CreateFileW(string name, uint access, uint share, IntPtr security,
+            uint disposition, uint flags, IntPtr template);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool ReadFile(SafeFileHandle h, byte[] buffer, uint count, out uint read, IntPtr overlapped);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool WriteFile(SafeFileHandle h, byte[] buffer, uint count, out uint written, IntPtr overlapped);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool SetFilePointerEx(SafeFileHandle h, long distance, out long newPosition, uint method);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        public static extern bool FlushFileBuffers(SafeFileHandle h);
+
+        [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "DeviceIoControl")]
+        public static extern bool DeviceIoControlLength(SafeFileHandle h, uint code, IntPtr inBuffer, uint inSize,
+            out long outBuffer, uint outSize, out uint returned, IntPtr overlapped);
+
+        [DllImport("kernel32.dll", SetLastError = true, EntryPoint = "DeviceIoControl")]
+        public static extern bool DeviceIoControlPlain(SafeFileHandle h, uint code, IntPtr inBuffer, uint inSize,
+            IntPtr outBuffer, uint outSize, out uint returned, IntPtr overlapped);
+
+        [DllImport("kernel32.dll")]
+        public static extern uint SetThreadExecutionState(uint flags);
+
+        public static string Describe(string what, int error)
+        {
+            return what + ": " + new Win32Exception(error).Message + " (Windows error " + error + ")";
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    //  Block I/O: one implementation for physical drives, one for ordinary files
+    // ------------------------------------------------------------------------------------
+    internal interface IBlockIO : IDisposable
+    {
+        long Length { get; }
+        int Read(long offset, byte[] buffer, int count);
+        void Write(long offset, byte[] buffer, int count);
+        void Flush();
+    }
+
+    // Thrown when a drive disappears (unplugged, powered off) instead of just having a bad spot.
+    internal sealed class DeviceGoneException : IOException
+    {
+        public DeviceGoneException(string message) : base(message) { }
+    }
+
+    internal sealed class DeviceIO : IBlockIO
+    {
+        private readonly SafeFileHandle handle;
+        private readonly string name;
+        private readonly long length;
+
+        public DeviceIO(int diskNumber, bool forWriting)
+        {
+            name = @"\\.\PhysicalDrive" + diskNumber.ToString(CultureInfo.InvariantCulture);
+            uint access = Native.GENERIC_READ;
+            if (forWriting) access |= Native.GENERIC_WRITE;
+            handle = Native.CreateFileW(name, access, Native.FILE_SHARE_READ | Native.FILE_SHARE_WRITE,
+                IntPtr.Zero, Native.OPEN_EXISTING, 0, IntPtr.Zero);
+            if (handle.IsInvalid)
+            {
+                int e = Marshal.GetLastWin32Error();
+                throw new IOException(Native.Describe("Cannot open disk " + diskNumber, e));
+            }
+            uint returned;
+            if (!Native.DeviceIoControlLength(handle, Native.IOCTL_DISK_GET_LENGTH_INFO, IntPtr.Zero, 0,
+                out length, 8, out returned, IntPtr.Zero))
+            {
+                int e = Marshal.GetLastWin32Error();
+                handle.Dispose();
+                throw new IOException(Native.Describe("Cannot read the size of disk " + diskNumber, e));
+            }
+        }
+
+        public long Length { get { return length; } }
+
+        private IOException Failure(string what, long offset, int error)
+        {
+            string text = Native.Describe(what + " failed on " + name + " at byte " + offset, error);
+            // 2/3 not found, 6 invalid handle, 21 not ready, 31 device not functioning,
+            // 55 device no longer available, 433 no such device, 1167 device not connected
+            if (error == 2 || error == 3 || error == 6 || error == 21 || error == 31 || error == 55 || error == 433 || error == 1167)
+                return new DeviceGoneException(text + "\r\n\r\nThe drive was disconnected or stopped responding. Check the cable or use another USB port.");
+            if (error == 19)
+                return new DeviceGoneException(text + "\r\n\r\nThe drive is write-protected. If it has a lock switch, unlock it.");
+            return new IOException(text);
+        }
+
+        private void Seek(long offset)
+        {
+            long newPosition;
+            if (!Native.SetFilePointerEx(handle, offset, out newPosition, 0))
+                throw Failure("Seek", offset, Marshal.GetLastWin32Error());
+        }
+
+        public int Read(long offset, byte[] buffer, int count)
+        {
+            Seek(offset);
+            uint got;
+            if (!Native.ReadFile(handle, buffer, (uint)count, out got, IntPtr.Zero))
+                throw Failure("Read", offset, Marshal.GetLastWin32Error());
+            return (int)got;
+        }
+
+        public void Write(long offset, byte[] buffer, int count)
+        {
+            Seek(offset);
+            uint written;
+            if (!Native.WriteFile(handle, buffer, (uint)count, out written, IntPtr.Zero))
+                throw Failure("Write", offset, Marshal.GetLastWin32Error());
+            if (written != (uint)count)
+                throw new IOException("Write on " + name + " at byte " + offset + " was cut short.");
+        }
+
+        public void Flush()
+        {
+            Native.FlushFileBuffers(handle);
+        }
+
+        // Ask Windows to re-read the partition table we just wrote.
+        public void UpdateProperties()
+        {
+            uint returned;
+            Native.DeviceIoControlPlain(handle, Native.IOCTL_DISK_UPDATE_PROPERTIES, IntPtr.Zero, 0,
+                IntPtr.Zero, 0, out returned, IntPtr.Zero);
+        }
+
+        public void Dispose()
+        {
+            handle.Dispose();
+        }
+    }
+
+    internal sealed class FileIO : IBlockIO
+    {
+        private readonly FileStream stream;
+
+        public FileIO(string path, bool create)
+        {
+            if (create)
+                stream = new FileStream(path, FileMode.Create, FileAccess.ReadWrite, FileShare.None, 4096);
+            else
+                stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan);
+        }
+
+        public long Length { get { return stream.Length; } }
+
+        public int Read(long offset, byte[] buffer, int count)
+        {
+            stream.Position = offset;
+            int total = 0;
+            while (total < count)
+            {
+                int got = stream.Read(buffer, total, count - total);
+                if (got <= 0) break;
+                total += got;
+            }
+            return total;
+        }
+
+        public void Write(long offset, byte[] buffer, int count)
+        {
+            stream.Position = offset;
+            stream.Write(buffer, 0, count);
+        }
+
+        public void Flush()
+        {
+            stream.Flush(true);
+        }
+
+        public void SetLength(long length)
+        {
+            stream.SetLength(length);
+        }
+
+        // On NTFS this lets areas that are never written (all-zero parts of a drive image)
+        // take up no disk space. On other file systems it simply does nothing.
+        public void TrySetSparse()
+        {
+            if (Environment.OSVersion.Platform != PlatformID.Win32NT) return;
+            try
+            {
+                uint returned;
+                Native.DeviceIoControlPlain(stream.SafeFileHandle, Native.FSCTL_SET_SPARSE, IntPtr.Zero, 0,
+                    IntPtr.Zero, 0, out returned, IntPtr.Zero);
+            }
+            catch (Exception) { }
+        }
+
+        public void Dispose()
+        {
+            stream.Dispose();
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    //  A running operation: progress, log and cancel flag shared between worker and window
+    // ------------------------------------------------------------------------------------
+    internal sealed class Job
+    {
+        private long total;
+        private long done;
+        private readonly ConcurrentQueue<string> log = new ConcurrentQueue<string>();
+
+        public volatile string Phase = "";
+        public volatile bool CancelRequested;
+        public volatile bool Cancelable = true;
+        public volatile bool ShowBytes = true;
+        public volatile bool Finished;
+        public volatile bool Cancelled;
+        public volatile string Error;
+        public volatile string Summary;
+        public volatile bool SummaryIsWarning;
+
+        public volatile string OpenPath;      // folder to show in Explorer when the job succeeds
+        public volatile bool DestinationErased;   // a target disk was wiped, so a failure leaves it unusable
+
+        public long BadBytes;                 // unreadable source bytes replaced with zeros
+        public long ConsecutiveBad;           // ... of which in one unbroken run (worker thread only)
+        public long MismatchBlocks;           // 4 MB blocks that read back differently from what was written
+        public long FirstMismatch = -1;
+
+        public long Total { get { return Interlocked.Read(ref total); } }
+        public long Done { get { return Interlocked.Read(ref done); } }
+
+        public void Begin(string phase, long newTotal)
+        {
+            Interlocked.Exchange(ref done, 0);
+            Interlocked.Exchange(ref total, newTotal);
+            Phase = phase;
+        }
+
+        public void Add(long n) { Interlocked.Add(ref done, n); }
+        public void SetDone(long n) { Interlocked.Exchange(ref done, n); }
+
+        public void Log(string line) { log.Enqueue(line); }
+        public bool TryTakeLog(out string line) { return log.TryDequeue(out line); }
+
+        public void ThrowIfCancelled()
+        {
+            if (CancelRequested) throw new OperationCanceledException();
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    //  The copy / verify engine
+    // ------------------------------------------------------------------------------------
+    internal static class CopyEngine
+    {
+        public const int Chunk = 4 * 1024 * 1024;   // multiple of both 512 and 4096 byte sectors
+        public const int Block = 64 * 1024;         // first salvage step around unreadable sectors
+        public const int Piece = 4096;              // second (final) salvage step
+        public const long GiveUpAfterBad = 16L * 1024 * 1024;   // this much unreadable in a row = drive is gone
+        public const int WriteAttempts = 4;
+        public static int RetryDelayMs = 1500;
+
+        public static ulong[] NewHashTable(long length)
+        {
+            return new ulong[(length + Chunk - 1) / Chunk];
+        }
+
+        // Fast 64-bit checksum of one chunk. Every step is reversible, so two chunks that differ
+        // in a single 8-byte word can never get the same value.
+        public static ulong Hash(byte[] data, int count)
+        {
+            ulong h = 14695981039346656037UL ^ (ulong)count;
+            int i = 0;
+            int words = count & ~7;
+            for (; i < words; i += 8)
+            {
+                h = (h ^ BitConverter.ToUInt64(data, i)) * 1099511628211UL;
+                h = (h << 29) | (h >> 35);
+            }
+            for (; i < count; i++)
+                h = (h ^ data[i]) * 1099511628211UL;
+            return h;
+        }
+
+        // Copies bytes [0, length) from src to dst.
+        //
+        // firstChunkLast: write the first 4 MB (where the partition table lives) only after
+        // everything else. Until that moment Windows sees the destination as a blank disk, so
+        // it does not mount half-written volumes (which would block our writes), and a
+        // cancelled or failed clone never looks like a valid drive.
+        //
+        // hashes: when not null, receives a checksum of every chunk exactly as it was written,
+        // so Verify() can check the destination without needing the source again.
+        public static void Copy(Job job, IBlockIO src, IBlockIO dst, long length, bool firstChunkLast, bool skipBad, ulong[] hashes)
+        {
+            Copy(job, src, dst, length, firstChunkLast, skipBad, hashes, false);
+        }
+
+        // skipZeroWrites: do not write chunks that contain only zeros. Only valid when dst is a
+        // brand-new file (unwritten parts of a new file read back as zeros anyway); the caller
+        // must set the file's final length afterwards. Never use it for a disk.
+        public static void Copy(Job job, IBlockIO src, IBlockIO dst, long length, bool firstChunkLast, bool skipBad, ulong[] hashes, bool skipZeroWrites)
+        {
+            byte[] buffer = new byte[Chunk];
+            long start = firstChunkLast ? Math.Min((long)Chunk, length) : 0;
+
+            long pos = start;
+            while (pos < length)
+            {
+                job.ThrowIfCancelled();
+                int n = (int)Math.Min((long)Chunk, length - pos);
+                CopyOne(job, src, dst, pos, buffer, n, skipBad, hashes, skipZeroWrites);
+                pos += n;
+            }
+
+            if (start > 0)
+            {
+                job.ThrowIfCancelled();
+                CopyOne(job, src, dst, 0, buffer, (int)start, skipBad, hashes, skipZeroWrites);
+            }
+            dst.Flush();
+        }
+
+        private static void CopyOne(Job job, IBlockIO src, IBlockIO dst, long pos, byte[] buffer, int n, bool skipBad, ulong[] hashes, bool skipZeroWrites)
+        {
+            ReadChunk(job, src, pos, buffer, n, skipBad);
+            if (hashes != null) hashes[pos / Chunk] = Hash(buffer, n);
+            if (!skipZeroWrites || !IsAllZero(buffer, n))
+                WriteWithRetry(job, dst, pos, buffer, n);
+            job.Add(n);
+        }
+
+        public static bool IsAllZero(byte[] data, int count)
+        {
+            int i = 0;
+            int words = count & ~7;
+            for (; i < words; i += 8)
+                if (BitConverter.ToUInt64(data, i) != 0) return false;
+            for (; i < count; i++)
+                if (data[i] != 0) return false;
+            return true;
+        }
+
+        // Reads the destination back and compares each chunk with the checksum taken when it
+        // was written. Works the same whether or not the source changed in the meantime.
+        public static void Verify(Job job, IBlockIO dst, long length, ulong[] hashes)
+        {
+            byte[] buffer = new byte[Chunk];
+            long pos = 0;
+            while (pos < length)
+            {
+                job.ThrowIfCancelled();
+                int n = (int)Math.Min((long)Chunk, length - pos);
+                bool readOk = false;
+                for (int attempt = 0; attempt < 2 && !readOk; attempt++)
+                {
+                    try { readOk = dst.Read(pos, buffer, n) == n; }
+                    catch (DeviceGoneException) { throw; }
+                    catch (IOException) { readOk = false; }
+                    if (!readOk && attempt == 0) Pause();
+                }
+                if (!readOk || Hash(buffer, n) != hashes[pos / Chunk])
+                {
+                    if (job.FirstMismatch < 0) job.FirstMismatch = pos;
+                    job.MismatchBlocks++;
+                }
+                job.Add(n);
+                pos += n;
+            }
+        }
+
+        private static void Pause()
+        {
+            if (RetryDelayMs > 0) Thread.Sleep(RetryDelayMs);
+        }
+
+        private static string FirstLine(string text)
+        {
+            int i = text.IndexOf('\r');
+            return i < 0 ? text : text.Substring(0, i);
+        }
+
+        private static void WriteWithRetry(Job job, IBlockIO dst, long offset, byte[] buffer, int count)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try
+                {
+                    dst.Write(offset, buffer, count);
+                    return;
+                }
+                catch (DeviceGoneException) { throw; }
+                catch (IOException ex)
+                {
+                    if (attempt >= WriteAttempts) throw;
+                    job.Log("Write problem at byte " + offset + " (attempt " + attempt + " of " + WriteAttempts + "): " +
+                            FirstLine(ex.Message) + " - trying again.");
+                    job.ThrowIfCancelled();
+                    Pause();
+                }
+            }
+        }
+
+        private static void ReadChunk(Job job, IBlockIO src, long offset, byte[] buffer, int count, bool skipBad)
+        {
+            IOException failure = null;
+            for (int attempt = 0; attempt < 2; attempt++)
+            {
+                try
+                {
+                    if (src.Read(offset, buffer, count) == count)
+                    {
+                        job.ConsecutiveBad = 0;
+                        return;
+                    }
+                    failure = new IOException("Read failed: the source returned less data than expected at byte " + offset + ".");
+                }
+                catch (DeviceGoneException) { throw; }
+                catch (IOException ex) { failure = ex; }
+                if (attempt == 0)
+                {
+                    job.ThrowIfCancelled();
+                    Pause();
+                }
+            }
+            if (!skipBad) throw failure;
+
+            // Something in this chunk is unreadable. Narrow it down - 64 KB blocks first, then
+            // 4 KB pieces - and replace only the pieces that really cannot be read with zeros.
+            byte[] block = new byte[Block];
+            for (int b = 0; b < count; b += Block)
+            {
+                job.ThrowIfCancelled();
+                int bn = Math.Min(Block, count - b);
+                if (TryRead(src, offset + b, block, bn))
+                {
+                    Buffer.BlockCopy(block, 0, buffer, b, bn);
+                    job.ConsecutiveBad = 0;
+                    continue;
+                }
+                for (int p = 0; p < bn; p += Piece)
+                {
+                    int n = Math.Min(Piece, bn - p);
+                    if (TryRead(src, offset + b + p, block, n))
+                    {
+                        Buffer.BlockCopy(block, 0, buffer, b + p, n);
+                        job.ConsecutiveBad = 0;
+                        continue;
+                    }
+                    Array.Clear(buffer, b + p, n);
+                    Interlocked.Add(ref job.BadBytes, n);
+                    job.ConsecutiveBad += n;
+                    // A drive that has died returns errors for everything; do not "copy" hours of zeros.
+                    if (job.ConsecutiveBad >= GiveUpAfterBad)
+                        throw new IOException("Read failed: " + Util.Size(GiveUpAfterBad) + " in a row could not be read (around byte " +
+                            (offset + b + p) + "). The source drive has stopped responding or is too damaged to copy this way.");
+                }
+            }
+        }
+
+        private static bool TryRead(IBlockIO src, long offset, byte[] buffer, int count)
+        {
+            try { return src.Read(offset, buffer, count) == count; }
+            catch (DeviceGoneException) { throw; }
+            catch (IOException) { return false; }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    //  Drive list (same data PowerShell's Get-Disk / Get-Partition shows)
+    // ------------------------------------------------------------------------------------
+    internal sealed class PartInfo
+    {
+        public int Number;
+        public char Letter;      // '\0' when the partition has no drive letter
+        public string Label = ""; // volume name shown in Explorer, "" if none / unreadable
+        public long Size;
+        public string VolumePath; // \\?\Volume{guid}  (no trailing backslash), may be null
+    }
+
+    internal sealed class DiskInfo
+    {
+        public int Number;
+        public string Name = "";
+        public string Serial = "";
+        public string DevicePath = "";
+        public long Size;
+        public int SectorSize;   // logical sector size in bytes, 0 if unknown
+        public string Bus = "";
+        public string Style = "";
+        public bool HostsWindows;
+        public bool IsOffline;
+        public bool IsReadOnly;
+        public List<PartInfo> Parts = new List<PartInfo>();
+
+        // Used to make sure "Disk 2" is still the same physical device a moment later.
+        public string Identity
+        {
+            get { return DevicePath + "|" + Serial + "|" + Size.ToString(CultureInfo.InvariantCulture); }
+        }
+
+        // "C: Windows, D: Data" - the names people recognise their drives by.
+        public string Letters
+        {
+            get
+            {
+                StringBuilder sb = new StringBuilder();
+                foreach (PartInfo p in Parts)
+                {
+                    if (p.Letter == '\0') continue;
+                    if (sb.Length > 0) sb.Append(", ");
+                    sb.Append(p.Letter).Append(':');
+                    if (p.Label.Length > 0) sb.Append(' ').Append(p.Label);
+                }
+                return sb.ToString();
+            }
+        }
+
+        public override string ToString()
+        {
+            StringBuilder sb = new StringBuilder();
+            sb.Append("Disk ").Append(Number).Append("  -  ").Append(Name.Length > 0 ? Name : "Unknown drive");
+            sb.Append("  -  ").Append(Util.Size(Size));
+            sb.Append("  (").Append(Bus);
+            if (Style.Length > 0) sb.Append(", ").Append(Style);
+            sb.Append(")");
+            string letters = Letters;
+            if (letters.Length > 0) sb.Append("  [").Append(letters).Append("]");
+            if (HostsWindows) sb.Append("  ** THIS PC'S WINDOWS DRIVE **");
+            if (IsOffline) sb.Append("  (offline)");
+            if (IsReadOnly) sb.Append("  (read-only)");
+            return sb.ToString();
+        }
+    }
+
+    internal static class Inventory
+    {
+        // Replaceable so the window can be exercised without real hardware.
+        public static Func<List<DiskInfo>> Provider = QueryWindows;
+
+        public static List<DiskInfo> List()
+        {
+            return Provider();
+        }
+
+        public static DiskInfo Find(int number)
+        {
+            foreach (DiskInfo d in List())
+                if (d.Number == number) return d;
+            return null;
+        }
+
+        private const string StorageNamespace = @"\\.\root\Microsoft\Windows\Storage";
+
+        private static List<DiskInfo> QueryWindows()
+        {
+            // Make sure Windows' storage cache reflects drives that were just plugged in or erased.
+            try
+            {
+                using (ManagementClass mc = new ManagementClass(StorageNamespace + ":MSFT_StorageSetting"))
+                {
+                    mc.InvokeMethod("UpdateHostStorageCache", null);
+                }
+            }
+            catch (Exception) { }
+
+            ManagementScope scope = new ManagementScope(StorageNamespace);
+            scope.Connect();
+
+            Dictionary<int, DiskInfo> byNumber = new Dictionary<int, DiskInfo>();
+            List<DiskInfo> result = new List<DiskInfo>();
+
+            using (ManagementObjectSearcher s = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT * FROM MSFT_Disk")))
+            {
+                foreach (ManagementBaseObject mo in s.Get())
+                {
+                    DiskInfo d = new DiskInfo();
+                    d.Number = (int)Num(mo, "Number");
+                    d.Name = Str(mo, "FriendlyName");
+                    d.Serial = Str(mo, "SerialNumber");
+                    d.DevicePath = Str(mo, "Path");
+                    d.Size = Num(mo, "Size");
+                    d.SectorSize = (int)Num(mo, "LogicalSectorSize");
+                    d.Bus = BusName((int)Num(mo, "BusType"));
+                    long style = Num(mo, "PartitionStyle");
+                    d.Style = style == 1 ? "MBR" : (style == 2 ? "GPT" : "blank");
+                    d.HostsWindows = Flag(mo, "IsSystem") || Flag(mo, "IsBoot");
+                    d.IsOffline = Flag(mo, "IsOffline");
+                    d.IsReadOnly = Flag(mo, "IsReadOnly");
+                    if (d.Size <= 0) continue;          // empty card readers and the like
+                    byNumber[d.Number] = d;
+                    result.Add(d);
+                }
+            }
+
+            char windowsLetter = '\0';
+            string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+            if (!string.IsNullOrEmpty(windowsDir)) windowsLetter = char.ToUpperInvariant(windowsDir[0]);
+
+            using (ManagementObjectSearcher s = new ManagementObjectSearcher(scope, new ObjectQuery("SELECT * FROM MSFT_Partition")))
+            {
+                foreach (ManagementBaseObject mo in s.Get())
+                {
+                    DiskInfo d;
+                    if (!byNumber.TryGetValue((int)Num(mo, "DiskNumber"), out d)) continue;
+                    PartInfo p = new PartInfo();
+                    p.Number = (int)Num(mo, "PartitionNumber");
+                    p.Size = Num(mo, "Size");
+                    p.Letter = Letter(mo, "DriveLetter");
+                    string[] paths = null;
+                    try { paths = mo["AccessPaths"] as string[]; } catch (Exception) { }
+                    if (paths != null)
+                    {
+                        foreach (string path in paths)
+                        {
+                            if (path != null && path.StartsWith(@"\\?\Volume{", StringComparison.OrdinalIgnoreCase))
+                                p.VolumePath = path.TrimEnd('\\');
+                        }
+                    }
+                    if (p.Letter != '\0' && p.Letter == windowsLetter) d.HostsWindows = true;
+                    d.Parts.Add(p);
+                }
+            }
+
+            foreach (DiskInfo d in result)
+            {
+                foreach (PartInfo p in d.Parts)
+                {
+                    if (p.Letter == '\0') continue;
+                    try
+                    {
+                        DriveInfo info = new DriveInfo(p.Letter + ":\\");
+                        if (info.IsReady) p.Label = (info.VolumeLabel ?? "").Trim();
+                    }
+                    catch (Exception) { }
+                }
+            }
+
+            result.Sort(delegate(DiskInfo x, DiskInfo y) { return x.Number.CompareTo(y.Number); });
+            foreach (DiskInfo d in result)
+                d.Parts.Sort(delegate(PartInfo x, PartInfo y) { return x.Number.CompareTo(y.Number); });
+            return result;
+        }
+
+        private static string Str(ManagementBaseObject mo, string name)
+        {
+            try
+            {
+                object o = mo[name];
+                return o == null ? "" : Convert.ToString(o, CultureInfo.InvariantCulture).Trim();
+            }
+            catch (Exception) { return ""; }
+        }
+
+        private static long Num(ManagementBaseObject mo, string name)
+        {
+            try
+            {
+                object o = mo[name];
+                return o == null ? 0 : Convert.ToInt64(o, CultureInfo.InvariantCulture);
+            }
+            catch (Exception) { return 0; }
+        }
+
+        private static bool Flag(ManagementBaseObject mo, string name)
+        {
+            try
+            {
+                object o = mo[name];
+                return o != null && Convert.ToBoolean(o, CultureInfo.InvariantCulture);
+            }
+            catch (Exception) { return false; }
+        }
+
+        private static char Letter(ManagementBaseObject mo, string name)
+        {
+            try
+            {
+                object o = mo[name];
+                if (o == null) return '\0';
+                char c = Convert.ToChar(o, CultureInfo.InvariantCulture);
+                c = char.ToUpperInvariant(c);
+                return (c >= 'A' && c <= 'Z') ? c : '\0';
+            }
+            catch (Exception) { return '\0'; }
+        }
+
+        private static string BusName(int bus)
+        {
+            switch (bus)
+            {
+                case 1: return "SCSI";
+                case 3: return "ATA";
+                case 7: return "USB";
+                case 8: return "RAID";
+                case 9: return "iSCSI";
+                case 10: return "SAS";
+                case 11: return "SATA";
+                case 12: return "SD card";
+                case 13: return "MMC";
+                case 14: return "Virtual";
+                case 15: return "Virtual disk file";
+                case 16: return "Storage Spaces";
+                case 17: return "NVMe";
+                default: return "Internal";
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    //  Helpers that touch Windows: diskpart, volume locks
+    // ------------------------------------------------------------------------------------
+    internal static class DiskPart
+    {
+        private static void Run(string commands, string failure)
+        {
+            string script = Path.Combine(Path.GetTempPath(), "drivecloner-" + Guid.NewGuid().ToString("N") + ".txt");
+            File.WriteAllText(script, commands, Encoding.ASCII);
+            try
+            {
+                ProcessStartInfo psi = new ProcessStartInfo("diskpart.exe", "/s \"" + script + "\"");
+                psi.UseShellExecute = false;
+                psi.CreateNoWindow = true;
+                psi.RedirectStandardOutput = true;
+                using (Process p = Process.Start(psi))
+                {
+                    string output = p.StandardOutput.ReadToEnd();
+                    p.WaitForExit();
+                    if (p.ExitCode != 0)
+                        throw new IOException(failure + "\r\n\r\n" + output.Trim());
+                }
+            }
+            finally
+            {
+                try { File.Delete(script); } catch (Exception) { }
+            }
+        }
+
+        // Wipes the partition table of a disk so that no volume on it stays mounted.
+        // diskpart itself refuses to do this to the drive Windows is running from.
+        public static void Clean(int diskNumber)
+        {
+            Run("select disk " + diskNumber.ToString(CultureInfo.InvariantCulture) + "\r\n" +
+                "online disk noerr\r\n" +
+                "attributes disk clear readonly noerr\r\n" +
+                "clean\r\n",
+                "Windows (diskpart) could not erase disk " + diskNumber +
+                ". Close any program or Explorer window using that drive and try again. " +
+                "If it is a card or stick with a lock switch, unlock it.");
+        }
+
+        // Erases a disk and gives it the partitions Windows needs: a small boot partition (letter
+        // `system`) and one big NTFS partition (letter `windows`).
+        //   layout "UEFI": GPT with an EFI system partition - modern PCs
+        //   layout "BIOS": MBR with an active NTFS boot partition - old PCs without UEFI
+        //   layout "ALL" : MBR with an active FAT32 boot partition - boots both ways; for USB sticks,
+        //                  where Windows may refuse to create an EFI partition
+        public static void PrepareWindowsDisk(int diskNumber, string layout, char system, char windows)
+        {
+            StringBuilder script = new StringBuilder();
+            script.Append("select disk ").Append(diskNumber.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
+            script.Append("online disk noerr\r\n");
+            script.Append("attributes disk clear readonly noerr\r\n");
+            script.Append("clean\r\n");
+            if (layout == "UEFI")
+            {
+                script.Append("convert gpt\r\n");
+                script.Append("create partition efi size=260\r\n");
+                script.Append("format quick fs=fat32 label=System\r\n");
+                script.Append("assign letter=").Append(system).Append("\r\n");
+                script.Append("create partition msr size=16\r\n");
+            }
+            else
+            {
+                script.Append("convert mbr\r\n");
+                script.Append("create partition primary size=500\r\n");
+                script.Append("format quick fs=").Append(layout == "ALL" ? "fat32" : "ntfs").Append(" label=System\r\n");
+                script.Append("active\r\n");
+                script.Append("assign letter=").Append(system).Append("\r\n");
+            }
+            script.Append("create partition primary\r\n");
+            script.Append("format quick fs=ntfs label=Windows\r\n");
+            script.Append("assign letter=").Append(windows).Append("\r\n");
+            Run(script.ToString(), "Windows (diskpart) could not prepare disk " + diskNumber +
+                ". Close any program or Explorer window using that drive and try again.");
+        }
+
+        public static void RemoveLetter(char letter)
+        {
+            Run("select volume " + letter + "\r\nremove letter=" + letter + " noerr\r\n", "Could not remove drive letter " + letter + ".");
+        }
+
+        // Turns the free space Ventoy left at the end of the disk into an NTFS partition called IMAGES.
+        public static void CreateImagesPartition(int diskNumber)
+        {
+            Run("select disk " + diskNumber.ToString(CultureInfo.InvariantCulture) + "\r\n" +
+                "create partition primary\r\n" +
+                "format fs=ntfs label=IMAGES quick\r\n" +
+                "assign\r\n",
+                "Windows (diskpart) could not create the IMAGES partition on disk " + diskNumber + ".");
+        }
+    }
+
+    internal static class VolumeLock
+    {
+        // Locks every volume on the source so nothing can change it while it is copied.
+        // All or nothing: returns false (holding no locks) if any volume is in use.
+        public static bool TryLockAll(DiskInfo disk, List<SafeFileHandle> held)
+        {
+            foreach (PartInfo p in disk.Parts)
+            {
+                if (string.IsNullOrEmpty(p.VolumePath)) continue;
+                SafeFileHandle h = Native.CreateFileW(p.VolumePath, Native.GENERIC_READ,
+                    Native.FILE_SHARE_READ | Native.FILE_SHARE_WRITE, IntPtr.Zero, Native.OPEN_EXISTING, 0, IntPtr.Zero);
+                if (h.IsInvalid)
+                {
+                    // No file system Windows can open (for example a Linux partition): nothing to lock.
+                    h.Dispose();
+                    continue;
+                }
+                uint returned;
+                if (!Native.DeviceIoControlPlain(h, Native.FSCTL_LOCK_VOLUME, IntPtr.Zero, 0, IntPtr.Zero, 0, out returned, IntPtr.Zero))
+                {
+                    h.Dispose();
+                    Release(held);
+                    return false;
+                }
+                held.Add(h);
+            }
+            return true;
+        }
+
+        public static void Release(List<SafeFileHandle> held)
+        {
+            foreach (SafeFileHandle h in held)
+            {
+                try { h.Dispose(); } catch (Exception) { }
+            }
+            held.Clear();
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    //  Ventoy: fetch the official release and run its command-line installer
+    // ------------------------------------------------------------------------------------
+    internal static class Ventoy
+    {
+        private const string LatestApi = "https://api.github.com/repos/ventoy/Ventoy/releases/latest";
+        private const string DownloadPrefix = "https://github.com/ventoy/Ventoy/releases/download/";
+
+        public static string AppDir
+        {
+            get
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DriveCloner");
+                Directory.CreateDirectory(dir);
+                return dir;
+            }
+        }
+
+        private static string VentoyRoot { get { return Path.Combine(AppDir, "ventoy"); } }
+
+        // Returns the full path of Ventoy2Disk.exe, or null if Ventoy has not been unpacked yet.
+        public static string FindInstaller()
+        {
+            if (!Directory.Exists(VentoyRoot)) return null;
+            string[] found = Directory.GetFiles(VentoyRoot, "Ventoy2Disk.exe", SearchOption.AllDirectories);
+            return found.Length > 0 ? found[0] : null;
+        }
+
+        private const string Advice = "\r\n\r\nOn a PC with internet, download the Windows zip from https://www.ventoy.net and then use " +
+            "\"No internet on this PC? Use a Ventoy zip I already downloaded\" on the multi-boot tab.";
+
+        public static string Ensure(Job job)
+        {
+            string exe = FindInstaller();
+            if (exe != null)
+            {
+                job.Log("Using Ventoy from " + Path.GetDirectoryName(exe));
+                return exe;
+            }
+
+            job.Begin("Looking up the latest Ventoy release", 0);
+            PrepareNetwork();
+
+            // First choice: GitHub's release list (also gives a checksum). It is rate-limited per
+            // network, so fall back to following the "latest release" link.
+            string json = null;
+            string zipUrl = null;
+            try
+            {
+                json = HttpGetString(LatestApi);
+                Match m = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+-windows\\.zip)\"");
+                if (m.Success && m.Groups[1].Value.StartsWith(DownloadPrefix, StringComparison.Ordinal))
+                    zipUrl = m.Groups[1].Value;
+            }
+            catch (Exception ex)
+            {
+                job.Log("GitHub's release list did not answer (" + ex.Message + ") - trying the direct link.");
+            }
+            if (zipUrl == null)
+            {
+                json = null;
+                try { zipUrl = LatestByRedirect(); }
+                catch (Exception ex)
+                {
+                    throw new IOException("Could not reach GitHub to download Ventoy (" + ex.Message + ")." + Advice);
+                }
+            }
+
+            string zipName = zipUrl.Substring(zipUrl.LastIndexOf('/') + 1);
+            string zipPath = Path.Combine(AppDir, zipName);
+            job.Log("Downloading " + zipUrl);
+            job.Begin("Downloading Ventoy", 0);
+            try
+            {
+                HttpDownload(zipUrl, zipPath, job, "Downloading Ventoy", null);
+            }
+            catch (WebException ex)
+            {
+                throw new IOException("The Ventoy download failed (" + ex.Message + ")." + Advice);
+            }
+
+            string actual = Sha256(zipPath);
+            job.Log("SHA-256 of the download: " + actual);
+            bool confirmed = false;
+            if (json != null)
+            {
+                // The release list carries a digest per file; never accept a file that contradicts it.
+                string listed = DigestFor(json, zipName);
+                if (listed != null && listed != actual)
+                {
+                    try { File.Delete(zipPath); } catch (Exception) { }
+                    throw new IOException("The downloaded Ventoy zip does not match the checksum GitHub lists for it. It was deleted - try again.");
+                }
+                confirmed = json.ToLowerInvariant().IndexOf(actual, StringComparison.Ordinal) >= 0;
+            }
+            job.Log(confirmed
+                ? "Checksum matches the one GitHub lists for this release."
+                : "No published checksum was available to compare with; the file came over HTTPS from Ventoy's GitHub page.");
+
+            try
+            {
+                exe = Unpack(zipPath);
+            }
+            catch (InvalidDataException)
+            {
+                try { File.Delete(zipPath); } catch (Exception) { }
+                throw new IOException("The Ventoy download is damaged (not a valid zip). It was deleted - try again." + Advice);
+            }
+            job.Log("Ventoy unpacked to " + Path.GetDirectoryName(exe));
+            return exe;
+        }
+
+        // https://github.com/ventoy/Ventoy/releases/latest redirects to .../releases/tag/v1.2.34
+        private static string LatestByRedirect()
+        {
+            HttpWebRequest r = Request("https://github.com/ventoy/Ventoy/releases/latest");
+            r.AllowAutoRedirect = false;
+            using (HttpWebResponse resp = (HttpWebResponse)r.GetResponse())
+            {
+                string location = resp.Headers["Location"] ?? "";
+                Match m = Regex.Match(location, "/releases/tag/v?([0-9][0-9A-Za-z.\\-]*)$");
+                if (!m.Success) throw new IOException("GitHub gave an unexpected answer");
+                string version = m.Groups[1].Value;
+                return DownloadPrefix + "v" + version + "/ventoy-" + version + "-windows.zip";
+            }
+        }
+
+        // Drive letter ("F:\") of the big "Ventoy" partition on a disk, or null.
+        public static string FindDataDrive(int diskNumber)
+        {
+            return FindLabelled(diskNumber, "Ventoy");
+        }
+
+        private const string WimPluginUrl = "https://github.com/ventoy/wimiso/releases/latest/download/ventoy_wimboot.img";
+        private const string WimPluginV10 = "05e3aadd3374737546a8545c29405933cff5325b0e26cc605da942bf41a93137";
+
+        // Ventoy can only start .wim files when its WIM plugin sits in <drive>\ventoy\.
+        // Returns null when the plugin is in place, otherwise a sentence saying what to do by hand.
+        public static string EnsureWimPlugin(Job job, string root)
+        {
+            string folder = Path.Combine(root, "ventoy");
+            string target = Path.Combine(folder, "ventoy_wimboot.img");
+            if (File.Exists(target)) return null;
+            try
+            {
+                Directory.CreateDirectory(folder);
+                PrepareNetwork();
+                job.Log("Downloading Ventoy's WIM plugin: " + WimPluginUrl);
+                HttpDownload(WimPluginUrl, target, job, "Downloading Ventoy's WIM plugin", root);
+                string actual = Sha256(target, null, null);
+                job.Log(actual == WimPluginV10
+                    ? "WIM plugin installed (checksum matches the published v1.0 file)."
+                    : "WIM plugin installed (SHA-256 " + actual + ").");
+                return null;
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                return "Ventoy's WIM plugin could not be downloaded (" + ex.Message + "). Without it the .wim files will not start from the menu: " +
+                       "download ventoy_wimboot.img from https://github.com/ventoy/wimiso/releases and put it in " + folder + ".";
+            }
+        }
+
+        // Drive letter of the partition with this volume name on one disk, or null.
+        public static string FindLabelled(int diskNumber, string label)
+        {
+            DiskInfo d = Inventory.Find(diskNumber);
+            if (d == null) return null;
+            foreach (PartInfo p in d.Parts)
+                if (p.Letter != '\0' && string.Equals(p.Label, label, StringComparison.OrdinalIgnoreCase))
+                    return p.Letter + ":\\";
+            return null;
+        }
+
+        // Same, waiting a little for Windows to mount a partition that was just created.
+        public static string WaitForLabelled(int diskNumber, string label)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                try
+                {
+                    string root = FindLabelled(diskNumber, label);
+                    if (root != null) return root;
+                }
+                catch (Exception) { }
+                Thread.Sleep(1500);
+            }
+            return null;
+        }
+
+        public static string Unpack(string zipPath)
+        {
+            if (Directory.Exists(VentoyRoot)) Directory.Delete(VentoyRoot, true);
+            Directory.CreateDirectory(VentoyRoot);
+            ZipFile.ExtractToDirectory(zipPath, VentoyRoot);
+            string exe = FindInstaller();
+            if (exe == null)
+                throw new IOException("That zip does not contain Ventoy2Disk.exe - is it the Windows download of Ventoy?");
+            return exe;
+        }
+
+        // Runs "Ventoy2Disk.exe VTOYCLI /I /PhyDrive:N ..." and follows the progress files it writes.
+        // reserveMb: space to leave empty at the end of the disk (for the IMAGES partition), 0 for none.
+        public static void Install(Job job, string exe, int diskNumber, bool gpt, bool secureBoot, long reserveMb)
+        {
+            string dir = Path.GetDirectoryName(exe);
+            string[] stale = { "cli_done.txt", "cli_percent.txt", "cli_log.txt" };
+            foreach (string name in stale)
+            {
+                try { File.Delete(Path.Combine(dir, name)); } catch (Exception) { }
+            }
+
+            string args = "VTOYCLI /I /PhyDrive:" + diskNumber.ToString(CultureInfo.InvariantCulture);
+            if (gpt) args += " /GPT";
+            if (!secureBoot) args += " /NOSB";
+            args += " /NOUSBCheck";
+            if (reserveMb > 0) args += " /R:" + reserveMb.ToString(CultureInfo.InvariantCulture);
+            job.Log("Running: Ventoy2Disk.exe " + args);
+
+            job.Cancelable = false;
+            job.ShowBytes = false;
+            job.Begin("Installing Ventoy", 100);
+
+            ProcessStartInfo psi = new ProcessStartInfo(exe, args);
+            psi.WorkingDirectory = dir;
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            int exitCode;
+            using (Process p = Process.Start(psi))
+            {
+                Stopwatch watch = Stopwatch.StartNew();
+                while (!p.WaitForExit(500))
+                {
+                    if (watch.Elapsed.TotalMinutes > 20)
+                    {
+                        try { p.Kill(); } catch (Exception) { }
+                        throw new IOException("Ventoy did not finish within 20 minutes and was stopped. Unplug the drive, plug it back in and try again.");
+                    }
+                    string pct = ReadTrimmed(Path.Combine(dir, "cli_percent.txt"));
+                    int value;
+                    if (pct != null && int.TryParse(pct, NumberStyles.Integer, CultureInfo.InvariantCulture, out value))
+                        job.SetDone(Math.Max(0, Math.Min(100, value)));
+                }
+                exitCode = p.ExitCode;
+            }
+
+            string done = ReadTrimmed(Path.Combine(dir, "cli_done.txt"));
+            if (done == "0")
+            {
+                job.SetDone(100);
+                return;
+            }
+
+            string tail = Tail(Path.Combine(dir, "cli_log.txt"), 12);
+            if (done == null)
+            {
+                // No result file: believe the drive itself. A fresh install always has a "Ventoy" volume.
+                for (int i = 0; i < 5; i++)
+                {
+                    if (FindDataDrive(diskNumber) != null)
+                    {
+                        job.SetDone(100);
+                        return;
+                    }
+                    Thread.Sleep(2000);
+                }
+            }
+            if (done == null)
+                throw new IOException("Ventoy finished (exit code " + exitCode + ") but did not report a result. " +
+                    "Check the drive in Explorer; the log is in " + dir + "\\cli_log.txt." + tail);
+            throw new IOException("Ventoy reported that the install failed. Close anything using the drive and try again." + tail);
+        }
+
+        private static string ReadTrimmed(string path)
+        {
+            try
+            {
+                if (!File.Exists(path)) return null;
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                using (StreamReader r = new StreamReader(fs))
+                {
+                    return r.ReadToEnd().Trim();
+                }
+            }
+            catch (Exception) { return null; }
+        }
+
+        private static string Tail(string path, int lines)
+        {
+            string text = ReadTrimmed(path);
+            if (string.IsNullOrEmpty(text)) return "";
+            string[] all = text.Split(new char[] { '\n' });
+            StringBuilder sb = new StringBuilder("\r\n\r\nLast lines of Ventoy's log:\r\n");
+            for (int i = Math.Max(0, all.Length - lines); i < all.Length; i++)
+                sb.Append(all[i].TrimEnd('\r')).Append("\r\n");
+            return sb.ToString();
+        }
+
+        internal static void PrepareNetwork()
+        {
+            try { ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; } catch (Exception) { }   // TLS 1.2
+            try
+            {
+                if (WebRequest.DefaultWebProxy != null)
+                    WebRequest.DefaultWebProxy.Credentials = CredentialCache.DefaultCredentials;
+            }
+            catch (Exception) { }
+        }
+
+        private static HttpWebRequest Request(string url)
+        {
+            HttpWebRequest r = (HttpWebRequest)WebRequest.Create(url);
+            r.UserAgent = "DriveCloner";
+            r.AllowAutoRedirect = true;
+            r.Timeout = 30000;
+            r.ReadWriteTimeout = 60000;
+            return r;
+        }
+
+        internal static string HttpGetString(string url)
+        {
+            using (WebResponse resp = Request(url).GetResponse())
+            using (StreamReader reader = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+            {
+                return reader.ReadToEnd();
+            }
+        }
+
+        // Downloads to path (via a ".part" file). spaceRoot: drive to check for free room, or null.
+        internal static void HttpDownload(string url, string path, Job job, string phase, string spaceRoot)
+        {
+            string partial = path + ".part";
+            try
+            {
+                using (WebResponse resp = Request(url).GetResponse())
+                {
+                    long size = Math.Max(0, resp.ContentLength);
+                    if (spaceRoot != null && size > 0)
+                    {
+                        long free = long.MaxValue;
+                        try { free = new DriveInfo(spaceRoot).AvailableFreeSpace; } catch (Exception) { }
+                        if (free < size + 16 * 1024 * 1024)
+                            throw new IOException("Not enough room on " + spaceRoot + ": the download is " + Util.Size(size) +
+                                " but only " + Util.Size(free) + " is free.");
+                    }
+                    using (Stream input = resp.GetResponseStream())
+                    using (FileStream output = new FileStream(partial, FileMode.Create, FileAccess.Write, FileShare.None))
+                    {
+                        job.Begin(phase, size);
+                        byte[] buffer = new byte[256 * 1024];
+                        int got;
+                        while ((got = input.Read(buffer, 0, buffer.Length)) > 0)
+                        {
+                            job.ThrowIfCancelled();
+                            output.Write(buffer, 0, got);
+                            job.Add(got);
+                        }
+                        output.Flush(true);
+                        if (size > 0 && output.Length != size)
+                            throw new IOException("The download stopped early (" + Util.Size(output.Length) + " of " + Util.Size(size) + "). Try again.");
+                    }
+                }
+                if (File.Exists(path)) File.Delete(path);
+                File.Move(partial, path);
+            }
+            finally
+            {
+                try { if (File.Exists(partial)) File.Delete(partial); } catch (Exception) { }
+            }
+        }
+
+        // The SHA-256 GitHub's release list gives for a file, or null if it gives none.
+        internal static string DigestFor(string json, string fileName)
+        {
+            Match dig = Regex.Match(json, "\"name\"\\s*:\\s*\"" + Regex.Escape(fileName) +
+                "\"(?:(?!\"browser_download_url\").)*?\"digest\"\\s*:\\s*\"sha256:([0-9a-fA-F]{64})\"", RegexOptions.Singleline);
+            return dig.Success ? dig.Groups[1].Value.ToLowerInvariant() : null;
+        }
+
+        // SHA-256 of a file, with progress for big ones (job may be null).
+        internal static string Sha256(string path, Job job, string phase)
+        {
+            using (SHA256 sha = SHA256.Create())
+            using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 4096, FileOptions.SequentialScan))
+            {
+                if (job != null) job.Begin(phase, fs.Length);
+                byte[] buffer = new byte[1024 * 1024];
+                int got;
+                while ((got = fs.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    if (job != null) { job.ThrowIfCancelled(); job.Add(got); }
+                    sha.TransformBlock(buffer, 0, got, null, 0);
+                }
+                sha.TransformFinalBlock(buffer, 0, 0);
+                StringBuilder sb = new StringBuilder(64);
+                foreach (byte b in sha.Hash) sb.Append(b.ToString("x2", CultureInfo.InvariantCulture));
+                return sb.ToString();
+            }
+        }
+
+        private static string Sha256(string path)
+        {
+            using (SHA256 sha = SHA256.Create())
+            using (FileStream fs = File.OpenRead(path))
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                StringBuilder sb = new StringBuilder(hash.Length * 2);
+                foreach (byte b in hash) sb.Append(b.ToString("x2", CultureInfo.InvariantCulture));
+                return sb.ToString();
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    //  Files DriveCloner leaves next to WIM images so they can be restored from the boot menu
+    // ------------------------------------------------------------------------------------
+    internal static class RestoreKit
+    {
+        public const string ScriptName = "Restore-WIM.cmd";
+        public const string ReadmeName = "How to restore a WIM from the boot menu.txt";
+
+        private static readonly string[] Script =
+        {
+            "@echo off",
+            "rem ---------------------------------------------------------------------------",
+            "rem  Restore-WIM.cmd  -  made by DriveCloner",
+            "rem  Puts a Windows image (.wim) onto a drive of THIS computer and makes it",
+            "rem  bootable. Run it from the command prompt of a Windows installer or WinPE",
+            "rem  (Shift+F10 on the first Setup screen). Keep it in the same folder as the",
+            "rem  .wim files. It only uses diskpart, dism and bcdboot.",
+            "rem ---------------------------------------------------------------------------",
+            "setlocal EnableExtensions DisableDelayedExpansion",
+            "title Restore a Windows image onto this PC",
+            "set \"HERE=%~dp0\"",
+            "set \"MYDRIVE=%~d0\"",
+            "set \"MYLETTER=%MYDRIVE:~0,1%\"",
+            "set \"TMPF=%TEMP%\\dc-diskpart.txt\"",
+            "set \"OUTF=%TEMP%\\dc-out.txt\"",
+            "",
+            "echo.",
+            "echo  ===================================================================",
+            "echo   Restore a Windows image onto a drive of THIS computer.",
+            "echo   The drive you choose will be COMPLETELY ERASED.",
+            "echo  ===================================================================",
+            "echo.",
+            "echo  Images in %HERE%",
+            "echo.",
+            "dir /b \"%HERE%*.wim\" \"%HERE%*.esd\" 2>nul",
+            "echo.",
+            "set \"WIM=\"",
+            "set /p \"WIM=Type the file name of the image, with .wim : \"",
+            "if not defined WIM goto :cancel",
+            "if not exist \"%HERE%%WIM%\" goto :nofile",
+            "",
+            "echo.",
+            "dism /English /Get-ImageInfo /ImageFile:\"%HERE%%WIM%\"",
+            "if errorlevel 1 goto :failed",
+            "echo.",
+            "set \"IDX=1\"",
+            "set /p \"IDX=Type the Index number to restore [1] : \"",
+            "echo %IDX%| findstr /r /x \"[0-9][0-9]*\" >nul",
+            "if errorlevel 1 goto :cancel",
+            "",
+            "echo.",
+            "> \"%TMPF%\" echo list disk",
+            "diskpart /s \"%TMPF%\"",
+            "echo.",
+            "set \"DISK=\"",
+            "set /p \"DISK=Type the number of the disk to ERASE and restore onto : \"",
+            "if not defined DISK goto :cancel",
+            "echo %DISK%| findstr /r /x \"[0-9][0-9]*\" >nul",
+            "if errorlevel 1 goto :cancel",
+            "",
+            "> \"%TMPF%\" echo select disk %DISK%",
+            ">> \"%TMPF%\" echo detail disk",
+            "diskpart /s \"%TMPF%\" > \"%OUTF%\"",
+            "if errorlevel 1 goto :nodisk",
+            "echo.",
+            "type \"%OUTF%\"",
+            "",
+            "rem Never erase the USB drive this script and the images are on.",
+            "findstr /i \"VTOYEFI Ventoy IMAGES\" \"%OUTF%\" >nul",
+            "if not errorlevel 1 goto :isusb",
+            "findstr /r /c:\"[0-9]  *%MYLETTER%  \" \"%OUTF%\" >nul",
+            "if not errorlevel 1 goto :isusb",
+            "",
+            "echo.",
+            "set \"SURE=\"",
+            "set /p \"SURE=Type ERASE to wipe disk %DISK% and restore the image. Anything else cancels : \"",
+            "if /i not \"%SURE%\"==\"ERASE\" goto :cancel",
+            "",
+            "rem UEFI or old BIOS? WinPE records how this PC was started.",
+            "set \"FW=UEFI\"",
+            "set \"FWT=\"",
+            "wpeutil UpdateBootInfo >nul 2>&1",
+            "for /f \"tokens=3\" %%A in ('reg query HKLM\\System\\CurrentControlSet\\Control /v PEFirmwareType 2^>nul') do set \"FWT=%%A\"",
+            "if \"%FWT%\"==\"0x1\" set \"FW=BIOS\"",
+            "",
+            "rem Two unused drive letters: one for the small boot partition, one for Windows.",
+            "set \"SL=\"",
+            "for %%L in (S T U V R Q P) do if not defined SL if not exist %%L:\\ set \"SL=%%L\"",
+            "set \"WL=\"",
+            "for %%L in (W Y Z O N M L) do if not defined WL if not exist %%L:\\ set \"WL=%%L\"",
+            "if not defined SL goto :noletters",
+            "if not defined WL goto :noletters",
+            "",
+            "> \"%TMPF%\" echo select disk %DISK%",
+            ">> \"%TMPF%\" echo clean",
+            "if \"%FW%\"==\"BIOS\" goto :mbr",
+            ">> \"%TMPF%\" echo convert gpt",
+            ">> \"%TMPF%\" echo create partition efi size=260",
+            ">> \"%TMPF%\" echo format quick fs=fat32 label=System",
+            ">> \"%TMPF%\" echo assign letter=%SL%",
+            ">> \"%TMPF%\" echo create partition msr size=16",
+            ">> \"%TMPF%\" echo create partition primary",
+            ">> \"%TMPF%\" echo format quick fs=ntfs label=Windows",
+            ">> \"%TMPF%\" echo assign letter=%WL%",
+            "goto :partition",
+            "",
+            ":mbr",
+            ">> \"%TMPF%\" echo convert mbr",
+            ">> \"%TMPF%\" echo create partition primary size=500",
+            ">> \"%TMPF%\" echo format quick fs=ntfs label=System",
+            ">> \"%TMPF%\" echo active",
+            ">> \"%TMPF%\" echo assign letter=%SL%",
+            ">> \"%TMPF%\" echo create partition primary",
+            ">> \"%TMPF%\" echo format quick fs=ntfs label=Windows",
+            ">> \"%TMPF%\" echo assign letter=%WL%",
+            "",
+            ":partition",
+            "echo.",
+            "echo  Preparing disk %DISK% for %FW% ...",
+            "diskpart /s \"%TMPF%\"",
+            "if errorlevel 1 goto :failed",
+            "",
+            "echo.",
+            "echo  Restoring the image. This takes a while ...",
+            "dism /Apply-Image /ImageFile:\"%HERE%%WIM%\" /Index:%IDX% /ApplyDir:%WL%:\\",
+            "if errorlevel 1 goto :failed",
+            "",
+            "echo.",
+            "echo  Making the drive bootable ...",
+            "bcdboot %WL%:\\Windows /s %SL%: /f %FW%",
+            "if errorlevel 1 goto :failed",
+            "",
+            "echo.",
+            "echo  ===================================================================",
+            "echo   DONE. Take out the USB drive and restart the PC:  wpeutil reboot",
+            "echo  ===================================================================",
+            "goto :end",
+            "",
+            ":nofile",
+            "echo.",
+            "echo  That file was not found in %HERE%",
+            "goto :end",
+            "",
+            ":nodisk",
+            "echo.",
+            "echo  There is no disk with that number.",
+            "goto :end",
+            "",
+            ":isusb",
+            "echo.",
+            "echo  That is the USB drive this tool and your images are on. It was NOT erased.",
+            "echo  Start again and choose the disk inside the computer.",
+            "goto :end",
+            "",
+            ":noletters",
+            "echo.",
+            "echo  No free drive letters were found. Nothing was erased.",
+            "goto :end",
+            "",
+            ":failed",
+            "echo.",
+            "echo  SOMETHING WENT WRONG - read the message above. The chosen disk may be",
+            "echo  erased or half restored; fix the problem and run this again.",
+            "goto :end",
+            "",
+            ":cancel",
+            "echo.",
+            "echo  Cancelled. Nothing was erased.",
+            "",
+            ":end",
+            "echo.",
+            "endlocal",
+        };
+
+        private static readonly string[] Readme =
+        {
+            "HOW TO PUT A WINDOWS IMAGE (.WIM) ONTO A PC FROM THE BOOT-MENU DRIVE",
+            "=====================================================================",
+            "",
+            "You need on the USB drive:",
+            "  - on the \"Ventoy\" part : any Windows 10 or 11 installer ISO",
+            "  - on the \"IMAGES\" part : your .wim file(s) and Restore-WIM.cmd, together,",
+            "                           not inside a sub-folder",
+            "",
+            "Steps on the PC you want to restore:",
+            "  1. Start the PC from the USB drive and pick the Windows installer ISO in",
+            "     the menu.",
+            "  2. When the first Windows Setup screen appears, press Shift+F10.",
+            "     A black command window opens.",
+            "  3. Type this line exactly and press Enter:",
+            "",
+            "     for %d in (C D E F G H I J K L) do if exist %d:\\Restore-WIM.cmd %d:\\Restore-WIM.cmd",
+            "",
+            "  4. Answer the questions: which image, which Index, which disk.",
+            "     The disk you choose is erased. The tool refuses to erase the USB drive.",
+            "  5. When it says DONE, take out the USB drive and type:  wpeutil reboot",
+            "",
+            "Notes",
+            "  - The tool makes the right kind of boot partition by itself (UEFI or old",
+            "    BIOS), matching how the PC was started.",
+            "  - An image taken from one PC and restored onto other PCs should be",
+            "    prepared with Sysprep (generalize) before it is captured, otherwise the",
+            "    copies share the same computer identity.",
+            "  - Inside Windows you can do the same thing with DriveCloner:",
+            "    \"Windows image (WIM)\" tab.",
+        };
+
+        // Writes (or refreshes) both files in a folder. Returns false if the folder cannot be written.
+        public static bool Write(string folder)
+        {
+            try
+            {
+                File.WriteAllText(Path.Combine(folder, ScriptName), string.Join("\r\n", Script) + "\r\n", Encoding.ASCII);
+                File.WriteAllText(Path.Combine(folder, ReadmeName), string.Join("\r\n", Readme) + "\r\n", Encoding.ASCII);
+                return true;
+            }
+            catch (Exception) { return false; }
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    //  Running Windows' own command-line tools (dism, bcdboot) hidden, with progress
+    // ------------------------------------------------------------------------------------
+    internal static class Proc
+    {
+        private static readonly Regex ProgressBar = new Regex(@"^\[[=\s]*\d{1,3}\.\d%[=\s]*\]$");
+
+        // Runs a console program and returns its exit code. Output arrives in pieces (ending at a
+        // line break or carriage return); every piece goes to onPiece, and all but progress bars
+        // are collected in `output`. Cancelling the job stops the program.
+        public static int Run(string exe, string args, Job job, Action<string> onPiece, StringBuilder output)
+        {
+            ProcessStartInfo psi = new ProcessStartInfo(exe, args);
+            psi.UseShellExecute = false;
+            psi.CreateNoWindow = true;
+            psi.RedirectStandardOutput = true;
+            psi.RedirectStandardError = true;
+            using (Process p = Process.Start(psi))
+            {
+                p.ErrorDataReceived += delegate(object sender, DataReceivedEventArgs e)
+                {
+                    if (e.Data != null) lock (output) output.AppendLine(e.Data);
+                };
+                p.BeginErrorReadLine();
+
+                // Output is read on its own thread so that cancelling never has to wait for it.
+                Thread reader = new Thread(delegate()
+                {
+                    try
+                    {
+                        StringBuilder piece = new StringBuilder();
+                        int c;
+                        while ((c = p.StandardOutput.Read()) >= 0)
+                        {
+                            if (c != '\r' && c != '\n')
+                            {
+                                piece.Append((char)c);
+                                continue;
+                            }
+                            string text = piece.ToString().Trim();
+                            piece.Length = 0;
+                            if (text.Length == 0) continue;
+                            if (onPiece != null) onPiece(text);
+                            if (!ProgressBar.IsMatch(text)) lock (output) output.AppendLine(text);
+                        }
+                        string rest = piece.ToString().Trim();
+                        if (rest.Length > 0) lock (output) output.AppendLine(rest);
+                    }
+                    catch (Exception) { }
+                });
+                reader.IsBackground = true;
+                reader.Start();
+
+                bool killed = false;
+                while (!p.WaitForExit(300))
+                {
+                    if (!killed && job != null && job.Cancelable && job.CancelRequested)
+                    {
+                        KillTree(p);
+                        killed = true;
+                    }
+                }
+                // Normally the output ends with the program. A helper process it started can keep the
+                // pipe open for a while, so do not wait for that forever.
+                reader.Join(killed ? 1500 : 15000);
+                if (job != null) job.ThrowIfCancelled();
+                return p.ExitCode;
+            }
+        }
+
+        // Stops a program together with the helper processes it started (DISM runs DismHost.exe).
+        private static void KillTree(Process p)
+        {
+            try
+            {
+                if (Environment.OSVersion.Platform == PlatformID.Win32NT)
+                {
+                    ProcessStartInfo kill = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "taskkill.exe"),
+                        "/PID " + p.Id.ToString(CultureInfo.InvariantCulture) + " /T /F");
+                    kill.UseShellExecute = false;
+                    kill.CreateNoWindow = true;
+                    using (Process t = Process.Start(kill)) t.WaitForExit(10000);
+                }
+            }
+            catch (Exception) { }
+            try { if (!p.HasExited) p.Kill(); } catch (Exception) { }
+        }
+
+        public static string Tail(StringBuilder output, int lines)
+        {
+            string[] all;
+            lock (output) all = output.ToString().Split(new char[] { '\n' });
+            List<string> kept = new List<string>();
+            foreach (string line in all)
+                if (line.Trim().Length > 0) kept.Add(line.TrimEnd('\r'));
+            StringBuilder sb = new StringBuilder();
+            for (int i = Math.Max(0, kept.Count - lines); i < kept.Count; i++) sb.Append(kept[i]).Append("\r\n");
+            return sb.ToString().TrimEnd();
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    //  Windows images (.wim): the file-based format Windows Setup, DISM and NTLite use
+    // ------------------------------------------------------------------------------------
+    internal sealed class WimEdition
+    {
+        public int Index;
+        public string Name = "";
+        public long Size;       // bytes once unpacked, 0 if unknown
+
+        public override string ToString()
+        {
+            return Index + ":  " + (Name.Length > 0 ? Name : "(no name)") +
+                   (Size > 0 ? "   -   needs " + Util.Size(Size) + " on the drive" : "");
+        }
+    }
+
+    internal sealed class VolumeItem
+    {
+        public char Letter;
+        public string Label = "";
+        public long Size;
+        public int DiskNumber;
+        public string DiskName = "";
+
+        public string Root { get { return Letter + ":\\"; } }
+
+        public override string ToString()
+        {
+            return Letter + ":  " + (Label.Length > 0 ? Label : "(no name)") + "   -   " + Util.Size(Size) +
+                   "   (on disk " + DiskNumber + ", " + DiskName + ")";
+        }
+    }
+
+    internal static class Wim
+    {
+        private static string Tool(string name)
+        {
+            return Path.Combine(Environment.SystemDirectory, name);
+        }
+
+        // What is inside a .wim / .esd file ("dism /Get-ImageInfo").
+        public static List<WimEdition> Editions(string wimPath)
+        {
+            StringBuilder output = new StringBuilder();
+            int code = Proc.Run(Tool("dism.exe"), "/English /Get-ImageInfo /ImageFile:\"" + wimPath + "\"", null, null, output);
+            if (code != 0)
+                throw new IOException("Windows could not read that image file (DISM code " + code + ").\r\n\r\n" + Proc.Tail(output, 4));
+            return ParseEditions(output.ToString());
+        }
+
+        public static List<WimEdition> ParseEditions(string text)
+        {
+            List<WimEdition> list = new List<WimEdition>();
+            string[] blocks = Regex.Split(text, @"(?m)^Index\s*:\s*");
+            for (int i = 1; i < blocks.Length; i++)
+            {
+                Match number = Regex.Match(blocks[i], @"^(\d+)");
+                if (!number.Success) continue;
+                WimEdition e = new WimEdition();
+                e.Index = int.Parse(number.Groups[1].Value, CultureInfo.InvariantCulture);
+                Match name = Regex.Match(blocks[i], @"(?m)^Name\s*:\s*(.*?)\s*$");
+                if (name.Success) e.Name = name.Groups[1].Value;
+                Match size = Regex.Match(blocks[i], @"(?m)^Size\s*:\s*([\d.,\s\u00A0]+)bytes");
+                if (size.Success)
+                {
+                    string digits = Regex.Replace(size.Groups[1].Value, @"\D", "");
+                    long bytes;
+                    if (long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out bytes)) e.Size = bytes;
+                }
+                list.Add(e);
+            }
+            return list;
+        }
+
+        private static void RunDism(Job job, string args, string phase)
+        {
+            job.ShowBytes = false;
+            job.Begin(phase, 1000);
+            StringBuilder output = new StringBuilder();
+            int code = Proc.Run(Tool("dism.exe"), "/English " + args, job, delegate(string piece)
+            {
+                Match m = Regex.Match(piece, @"(\d{1,3}\.\d)%");
+                double percent;
+                if (m.Success && double.TryParse(m.Groups[1].Value, NumberStyles.Float, CultureInfo.InvariantCulture, out percent))
+                    job.SetDone((long)Math.Max(0, Math.Min(1000, percent * 10)));
+            }, output);
+            if (code != 0)
+                throw new IOException("Windows' imaging tool (DISM) stopped with code " + code + ".\r\n\r\n" + Proc.Tail(output, 6) +
+                    "\r\n\r\nThe full log is in " + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Logs\\DISM\\dism.log"));
+            job.SetDone(1000);
+        }
+
+        // Unpacks one edition of a WIM onto a formatted partition (root like "W:\").
+        public static void Apply(Job job, string wimPath, int index, string root)
+        {
+            RunDism(job, "/Apply-Image /ImageFile:\"" + wimPath + "\" /Index:" + index.ToString(CultureInfo.InvariantCulture) +
+                         " /ApplyDir:" + root, "Unpacking Windows onto the drive");
+        }
+
+        // Packs everything on a partition (root like "E:\") into a new WIM file.
+        public static void Capture(Job job, string root, string wimPath, string name, bool smallest)
+        {
+            string safeName = name.Replace("\"", "'").Trim();
+            if (safeName.Length == 0) safeName = "Backup";
+            RunDism(job, "/Capture-Image /ImageFile:\"" + wimPath + "\" /CaptureDir:" + root + " /Name:\"" + safeName + "\"" +
+                         " /Compress:" + (smallest ? "max" : "fast"), "Saving the drive into the WIM");
+        }
+
+        // Writes the boot files so the PC can start the Windows that was just unpacked.
+        // firmware: "UEFI", "BIOS" or "ALL".
+        public static void MakeBootable(Job job, string windowsRoot, char systemLetter, string firmware)
+        {
+            job.Begin("Making the drive bootable", 0);
+            StringBuilder output = new StringBuilder();
+            int code = Proc.Run(Tool("bcdboot.exe"), windowsRoot + "Windows /s " + systemLetter + ": /f " + firmware, null, null, output);
+            if (code != 0)
+                throw new IOException("Windows was unpacked, but the boot files could not be written (bcdboot code " + code + ").\r\n\r\n" +
+                    Proc.Tail(output, 4));
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    //  Rescuezilla: the free backup / restore / clone tool that runs from the boot menu
+    // ------------------------------------------------------------------------------------
+    internal static class RescueTool
+    {
+        private const string LatestApi = "https://api.github.com/repos/rescuezilla/rescuezilla/releases/latest";
+        private const string DownloadPrefix = "https://github.com/rescuezilla/rescuezilla/releases/download/";
+        private const string Advice = "\r\n\r\nYou can also download the 64-bit ISO yourself from https://rescuezilla.com " +
+            "and put it on the drive with \"2. Add ISO / WIM files...\".";
+
+        // An ISO that is already on the Ventoy drive, or null.
+        public static string FindExisting(string root)
+        {
+            try
+            {
+                string[] found = Directory.GetFiles(root, "rescuezilla*.iso", SearchOption.TopDirectoryOnly);
+                return found.Length > 0 ? found[0] : null;
+            }
+            catch (Exception) { return null; }
+        }
+
+        // Downloads the latest 64-bit ISO straight onto the Ventoy drive. Returns the file path.
+        public static string Download(Job job, string root)
+        {
+            job.Begin("Looking up the latest Rescuezilla release", 0);
+            Ventoy.PrepareNetwork();
+            string json;
+            try { json = Ventoy.HttpGetString(LatestApi); }
+            catch (Exception ex)
+            {
+                throw new IOException("Could not reach GitHub to download Rescuezilla (" + ex.Message + ")." + Advice);
+            }
+            Match m = Regex.Match(json, "\"browser_download_url\"\\s*:\\s*\"([^\"]+/rescuezilla-[^\"/]*64bit[^\"/]*\\.iso)\"");
+            if (!m.Success || !m.Groups[1].Value.StartsWith(DownloadPrefix, StringComparison.Ordinal))
+                throw new IOException("Could not find the 64-bit ISO in the latest Rescuezilla release." + Advice);
+            string url = m.Groups[1].Value;
+            string name = url.Substring(url.LastIndexOf('/') + 1);
+            string target = Path.Combine(root, name);
+
+            job.Log("Downloading " + url);
+            try
+            {
+                Ventoy.HttpDownload(url, target, job, "Downloading Rescuezilla", root);
+            }
+            catch (WebException ex)
+            {
+                throw new IOException("The Rescuezilla download failed (" + ex.Message + ")." + Advice);
+            }
+
+            // Reading the file back also proves the USB drive stored it correctly.
+            string actual = Ventoy.Sha256(target, job, "Checking the download");
+            string listed = Ventoy.DigestFor(json, name);
+            if (listed != null && listed != actual)
+            {
+                try { File.Delete(target); } catch (Exception) { }
+                throw new IOException("The Rescuezilla ISO on the drive does not match the checksum GitHub lists for it, so it was deleted. " +
+                    "Either the download or the USB drive is faulty - try again." + Advice);
+            }
+            job.Log(listed != null || json.ToLowerInvariant().IndexOf(actual, StringComparison.Ordinal) >= 0
+                ? "Checksum matches the one published for this release."
+                : "No published checksum was available to compare with (SHA-256: " + actual + ").");
+            return target;
+        }
+    }
+
+    internal static class Util
+    {
+        public static string Size(long bytes)
+        {
+            double b = bytes;
+            if (b >= 1099511627776.0) return (b / 1099511627776.0).ToString("0.00", CultureInfo.InvariantCulture) + " TB";
+            if (b >= 1073741824.0) return (b / 1073741824.0).ToString("0.0", CultureInfo.InvariantCulture) + " GB";
+            if (b >= 1048576.0) return (b / 1048576.0).ToString("0", CultureInfo.InvariantCulture) + " MB";
+            if (b >= 1024.0) return (b / 1024.0).ToString("0", CultureInfo.InvariantCulture) + " KB";
+            return bytes.ToString(CultureInfo.InvariantCulture) + " bytes";
+        }
+
+        public static string Duration(double seconds)
+        {
+            if (seconds < 0 || double.IsNaN(seconds) || double.IsInfinity(seconds)) return "";
+            long s = (long)seconds;
+            if (s >= 3600) return (s / 3600) + " h " + ((s % 3600) / 60) + " min";
+            if (s >= 60) return (s / 60) + " min " + (s % 60) + " s";
+            return s + " s";
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    //  "Type ERASE to continue" dialog
+    // ------------------------------------------------------------------------------------
+    internal sealed class EraseConfirm : Form
+    {
+        private readonly TextBox box;
+        private readonly Button ok;
+
+        public EraseConfirm(string heading, string details)
+        {
+            Text = "Confirm - this erases a drive";
+            Font = new Font("Segoe UI", 9f);
+            FormBorderStyle = FormBorderStyle.FixedDialog;
+            MaximizeBox = false;
+            MinimizeBox = false;
+            ShowInTaskbar = false;
+            StartPosition = FormStartPosition.CenterParent;
+            ClientSize = new Size(560, 300);
+
+            Label head = new Label();
+            head.Text = heading;
+            head.Font = new Font(Font, FontStyle.Bold);
+            head.ForeColor = Color.Firebrick;
+            head.SetBounds(14, 12, 532, 22);
+
+            Label body = new Label();
+            body.Text = details;
+            body.SetBounds(14, 40, 532, 170);
+
+            Label ask = new Label();
+            ask.Text = "Type ERASE to continue:";
+            ask.SetBounds(14, 222, 150, 20);
+
+            box = new TextBox();
+            box.SetBounds(168, 219, 140, 23);
+            box.TextChanged += delegate { ok.Enabled = box.Text.Trim() == "ERASE"; };
+
+            ok = new Button();
+            ok.Text = "Erase and continue";
+            ok.Enabled = false;
+            ok.DialogResult = DialogResult.OK;
+            ok.SetBounds(300, 258, 150, 30);
+
+            Button cancel = new Button();
+            cancel.Text = "Cancel";
+            cancel.DialogResult = DialogResult.Cancel;
+            cancel.SetBounds(458, 258, 88, 30);
+
+            Controls.AddRange(new Control[] { head, body, ask, box, ok, cancel });
+            AcceptButton = ok;
+            CancelButton = cancel;
+        }
+    }
+
+    // ------------------------------------------------------------------------------------
+    //  Main window
+    // ------------------------------------------------------------------------------------
+    internal sealed class MainForm : Form
+    {
+        private readonly TabControl tabs = new TabControl();
+        private readonly ComboBox cbSrc = new ComboBox();
+        private readonly ComboBox cbDst = new ComboBox();
+        private readonly ComboBox cbVt = new ComboBox();
+        private readonly Label lblInfo = new Label();
+        private readonly CheckBox chkVerify = new CheckBox();
+        private readonly CheckBox chkSkipBad = new CheckBox();
+        private readonly CheckBox chkGpt = new CheckBox();
+        private readonly CheckBox chkSecureBoot = new CheckBox();
+        private readonly Button btnRefresh = new Button();
+        private readonly Button btnClone = new Button();
+        private readonly Button btnTest = new Button();
+        private readonly RadioButton rbSave = new RadioButton();
+        private readonly RadioButton rbRestore = new RadioButton();
+        private readonly Label lblImgDrive = new Label();
+        private readonly ComboBox cbImg = new ComboBox();
+        private readonly TextBox txtImg = new TextBox();
+        private readonly Button btnImgBrowse = new Button();
+        private readonly CheckBox chkImgVerify = new CheckBox();
+        private readonly CheckBox chkImgSkipBad = new CheckBox();
+        private readonly Button btnImgStart = new Button();
+        private readonly CheckBox chkImagesPart = new CheckBox();
+        private readonly NumericUpDown nudIsoGb = new NumericUpDown();
+        private readonly Button btnVtRescue = new Button();
+        private readonly RadioButton rbWimApply = new RadioButton();
+        private readonly RadioButton rbWimCapture = new RadioButton();
+        private readonly TextBox txtWim = new TextBox();
+        private readonly Button btnWimBrowse = new Button();
+        private readonly Label lblWimWhat = new Label();
+        private readonly ComboBox cbWimEdition = new ComboBox();
+        private readonly TextBox txtWimName = new TextBox();
+        private readonly Label lblWimDrive = new Label();
+        private readonly ComboBox cbWimDrive = new ComboBox();
+        private readonly CheckBox chkWimOption = new CheckBox();
+        private readonly Button btnWimStart = new Button();
+        private string editionsFor = "";
+        private List<DiskInfo> allDisks = new List<DiskInfo>();
+        private string isoSpaceFor = "";
+        private readonly LinkLabel lnkCopyLog = new LinkLabel();
+        private readonly System.Windows.Forms.Timer plugTimer = new System.Windows.Forms.Timer();
+        private string lastDriveSignature = "";
+        private const string Title = "DriveCloner";
+        private readonly Button btnVtRefresh = new Button();
+        private readonly Button btnVtInstall = new Button();
+        private readonly Button btnVtAdd = new Button();
+        private readonly LinkLabel lnkZip = new LinkLabel();
+        private readonly ProgressBar bar = new ProgressBar();
+        private readonly Button btnCancel = new Button();
+        private readonly Label lblStatus = new Label();
+        private readonly TextBox txtLog = new TextBox();
+        private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
+
+        private Job job;
+        private string lastPhase = "";
+        private long lastDone;
+        private DateTime lastSample;
+        private double speed;
+
+        public MainForm()
+        {
+            Text = Title;
+            Font = new Font("Segoe UI", 9f);
+            StartPosition = FormStartPosition.CenterScreen;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }   // the exe's own icon
+            ClientSize = new Size(780, 660);
+            MinimumSize = new Size(796, 600);
+
+            tabs.SetBounds(12, 12, 756, 284);
+            tabs.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            tabs.TabPages.Add(BuildCloneTab());
+            tabs.TabPages.Add(BuildImageTab());
+            tabs.TabPages.Add(BuildWimTab());
+            tabs.TabPages.Add(BuildVentoyTab());
+
+            bar.SetBounds(12, 308, 660, 22);
+            bar.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            bar.Maximum = 1000;
+
+            btnCancel.Text = "Cancel";
+            btnCancel.SetBounds(682, 305, 86, 28);
+            btnCancel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnCancel.Enabled = false;
+            btnCancel.Click += delegate
+            {
+                if (job != null && job.Cancelable)
+                {
+                    job.CancelRequested = true;
+                    btnCancel.Enabled = false;
+                    lblStatus.Text = "Cancelling...";
+                }
+            };
+
+            lblStatus.SetBounds(12, 338, 660, 20);
+            lblStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            lblStatus.Text = "Ready.";
+
+            lnkCopyLog.Text = "Copy log";
+            lnkCopyLog.AutoSize = true;
+            lnkCopyLog.Location = new Point(710, 338);
+            lnkCopyLog.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            lnkCopyLog.LinkClicked += delegate
+            {
+                try
+                {
+                    Clipboard.SetText(txtLog.Text.Length > 0 ? txtLog.Text : " ");
+                    lblStatus.Text = "Log copied - paste it wherever you need it.";
+                }
+                catch (Exception) { }
+            };
+
+            txtLog.Multiline = true;
+            txtLog.ReadOnly = true;
+            txtLog.ScrollBars = ScrollBars.Vertical;
+            txtLog.BackColor = SystemColors.Window;
+            txtLog.Font = new Font("Consolas", 9f);
+            txtLog.SetBounds(12, 364, 756, 284);
+            txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+
+            Controls.AddRange(new Control[] { tabs, bar, btnCancel, lblStatus, lnkCopyLog, txtLog });
+
+            timer.Interval = 400;
+            timer.Tick += delegate { OnTick(); };
+
+            // Refresh the lists by themselves a moment after a drive is plugged in or removed.
+            plugTimer.Interval = 1500;
+            plugTimer.Tick += delegate
+            {
+                if (job != null) { plugTimer.Stop(); return; }                 // refreshed anyway when the job ends
+                if (!CanFocus || cbSrc.DroppedDown || cbDst.DroppedDown || cbVt.DroppedDown) return;   // busy with a dialog: try again shortly
+                plugTimer.Stop();
+                RefreshDisks(true);
+            };
+
+            FormClosing += delegate(object sender, FormClosingEventArgs e)
+            {
+                if (job != null && !job.Finished)
+                {
+                    e.Cancel = true;
+                    MessageBox.Show(this, "An operation is still running. Press Cancel and wait for it to stop before closing.",
+                        "DriveCloner", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                }
+            };
+
+            Shown += delegate
+            {
+                AppendLog("Clone tab: copies every sector of one drive onto another, so the copy boots the same way the original does.");
+                AppendLog("Image file tab: saves a whole drive into one file, or puts such a file back onto a drive.");
+                AppendLog("Windows image (WIM) tab: puts a .wim onto a drive and makes it bootable, or saves a Windows drive into a .wim.");
+                AppendLog("Boot-menu drive tab: makes a USB drive that offers your ISO files - and a backup / restore tool - when a PC starts.");
+                AppendLog("Not sure? \"Test (changes nothing)\" checks both drives without writing anything.");
+                AppendLog("This log is also saved to " + LogPath);
+                AppendLog("");
+                RefreshDisks(false);
+            };
+        }
+
+        private static string LogPath
+        {
+            get { return Path.Combine(Ventoy.AppDir, "DriveCloner.log"); }
+        }
+
+        protected override void WndProc(ref Message m)
+        {
+            const int WM_DEVICECHANGE = 0x0219;
+            if (m.Msg == WM_DEVICECHANGE)
+            {
+                long what = m.WParam.ToInt64();
+                if (what == 0x0007 || what == 0x8000 || what == 0x8004)     // devices changed / arrived / removed
+                {
+                    plugTimer.Stop();
+                    plugTimer.Start();
+                }
+            }
+            base.WndProc(ref m);
+        }
+
+        // ---------------------------------------------------------------- layout
+
+        private static readonly Size PageSize = new Size(748, 256);
+
+        private TabPage BuildCloneTab()
+        {
+            TabPage page = new TabPage("Clone a drive");
+            page.UseVisualStyleBackColor = true;
+            page.Size = PageSize;     // set before adding controls so right-anchored ones land correctly
+
+            Label l1 = new Label();
+            l1.Text = "Copy FROM (source drive):";
+            l1.SetBounds(12, 12, 700, 18);
+
+            cbSrc.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbSrc.SetBounds(12, 32, 722, 24);
+            cbSrc.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            cbSrc.SelectedIndexChanged += delegate { UpdateInfo(); };
+
+            Label l2 = new Label();
+            l2.Text = "Copy TO (destination drive) - everything on this drive will be erased:";
+            l2.SetBounds(12, 66, 700, 18);
+
+            cbDst.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbDst.SetBounds(12, 86, 722, 24);
+            cbDst.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            cbDst.SelectedIndexChanged += delegate { UpdateInfo(); };
+
+            lblInfo.SetBounds(12, 118, 722, 36);
+            lblInfo.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            chkVerify.Text = "Check the copy afterwards (reads the new drive back - recommended)";
+            chkVerify.Checked = true;
+            chkVerify.SetBounds(12, 158, 722, 22);
+
+            chkSkipBad.Text = "Keep going if the source has unreadable sectors (they become zeros in the copy)";
+            chkSkipBad.SetBounds(12, 182, 722, 22);
+
+            btnRefresh.Text = "Refresh drive list";
+            btnRefresh.SetBounds(12, 216, 150, 30);
+            btnRefresh.Click += delegate { RefreshDisks(false); };
+
+            btnTest.Text = "Test (changes nothing)";
+            btnTest.SetBounds(172, 216, 170, 30);
+            btnTest.Click += delegate { StartTest(); };
+
+            btnClone.Text = "Start cloning";
+            btnClone.SetBounds(584, 216, 150, 30);
+            btnClone.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnClone.Click += delegate { StartClone(); };
+
+            page.Controls.AddRange(new Control[] { l1, cbSrc, l2, cbDst, lblInfo, chkVerify, chkSkipBad, btnRefresh, btnTest, btnClone });
+            return page;
+        }
+
+        private TabPage BuildImageTab()
+        {
+            TabPage page = new TabPage("Image file (backup / restore)");
+            page.UseVisualStyleBackColor = true;
+            page.Size = PageSize;
+
+            rbSave.Text = "Save a drive into an image file (backup)";
+            rbSave.Checked = true;
+            rbSave.SetBounds(12, 10, 330, 22);
+            rbSave.CheckedChanged += delegate { UpdateImageMode(); };
+
+            rbRestore.Text = "Restore an image file onto a drive";
+            rbRestore.SetBounds(352, 10, 330, 22);
+
+            lblImgDrive.SetBounds(12, 40, 722, 18);
+
+            cbImg.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbImg.SetBounds(12, 60, 722, 24);
+            cbImg.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            Label l2 = new Label();
+            l2.Text = "Image file:";
+            l2.SetBounds(12, 94, 300, 18);
+
+            txtImg.SetBounds(12, 114, 620, 23);
+            txtImg.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            btnImgBrowse.Text = "Browse...";
+            btnImgBrowse.SetBounds(640, 112, 94, 27);
+            btnImgBrowse.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnImgBrowse.Click += delegate { BrowseImage(); };
+
+            chkImgVerify.Text = "Check it afterwards (recommended)";
+            chkImgVerify.Checked = true;
+            chkImgVerify.SetBounds(12, 146, 722, 22);
+
+            chkImgSkipBad.Text = "Keep going if the drive has unreadable sectors (they become zeros in the image)";
+            chkImgSkipBad.SetBounds(12, 170, 722, 22);
+
+            Label hint = new Label();
+            hint.Text = "An image is one file holding the whole drive, so it needs about as much room as the drive is big. " +
+                        "Keep images on the IMAGES partition of your boot-menu drive to restore them on any PC.";
+            hint.SetBounds(12, 202, 560, 46);
+
+            btnImgStart.SetBounds(584, 216, 150, 30);
+            btnImgStart.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnImgStart.Click += delegate { StartImage(); };
+
+            page.Controls.AddRange(new Control[] { rbSave, rbRestore, lblImgDrive, cbImg, l2, txtImg, btnImgBrowse,
+                                                   chkImgVerify, chkImgSkipBad, hint, btnImgStart });
+            UpdateImageMode();
+            return page;
+        }
+
+        private TabPage BuildVentoyTab()
+        {
+            TabPage page = new TabPage("Boot-menu drive (multi-boot)");
+            page.UseVisualStyleBackColor = true;
+            page.Size = PageSize;
+
+            Label intro = new Label();
+            intro.Text = "Makes a drive that shows a menu when a PC starts from it (Ventoy): put ISO files on it and pick one. With Rescuezilla " +
+                         "on it you can also back up, restore and clone drives from that menu on any PC, like an Acronis boot disk.";
+            intro.SetBounds(12, 8, 722, 34);
+            intro.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            Label l1 = new Label();
+            l1.Text = "Drive to set up:";
+            l1.SetBounds(12, 46, 700, 18);
+
+            cbVt.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbVt.SetBounds(12, 64, 722, 24);
+            cbVt.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            cbVt.SelectedIndexChanged += delegate { UpdateIsoSpace(); };
+
+            chkSecureBoot.Text = "Secure Boot support (recommended)";
+            chkSecureBoot.Checked = true;
+            chkSecureBoot.SetBounds(12, 94, 330, 22);
+
+            chkGpt.Text = "Use a GPT partition table (leave off for older PCs)";
+            chkGpt.SetBounds(352, 94, 382, 22);
+
+            chkImagesPart.Text = "Add an IMAGES partition for backups.  Space to keep for boot ISO files (GB):";
+            chkImagesPart.Checked = true;
+            chkImagesPart.SetBounds(12, 120, 520, 22);
+            chkImagesPart.CheckedChanged += delegate { nudIsoGb.Enabled = chkImagesPart.Checked; };
+
+            nudIsoGb.Minimum = 4;
+            nudIsoGb.Maximum = 4000;
+            nudIsoGb.Value = 16;
+            nudIsoGb.SetBounds(540, 119, 70, 23);
+
+            btnVtInstall.Text = "1. Set up the drive (erases it)";
+            btnVtInstall.SetBounds(12, 154, 230, 30);
+            btnVtInstall.Click += delegate { StartVentoyInstall(); };
+
+            btnVtAdd.Text = "2. Add ISO / WIM files...";
+            btnVtAdd.SetBounds(250, 154, 180, 30);
+            btnVtAdd.Click += delegate { StartAddImages(); };
+
+            btnVtRescue.Text = "3. Add backup / restore tool (Rescuezilla)";
+            btnVtRescue.SetBounds(438, 154, 296, 30);
+            btnVtRescue.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            btnVtRescue.Click += delegate { StartAddRescue(); };
+
+            lnkZip.Text = "No internet on this PC? Use a Ventoy zip I already downloaded...";
+            lnkZip.SetBounds(12, 216, 500, 20);
+            lnkZip.LinkClicked += delegate { UseLocalVentoyZip(); };
+
+            btnVtRefresh.Text = "Refresh drive list";
+            btnVtRefresh.SetBounds(584, 208, 150, 30);
+            btnVtRefresh.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnVtRefresh.Click += delegate { RefreshDisks(false); };
+
+            page.Controls.AddRange(new Control[] { intro, l1, cbVt, chkSecureBoot, chkGpt, chkImagesPart, nudIsoGb,
+                                                   btnVtInstall, btnVtAdd, btnVtRescue, lnkZip, btnVtRefresh });
+            return page;
+        }
+
+        // Suggests how to split a newly picked drive between boot ISO files and backups.
+        private void UpdateIsoSpace()
+        {
+            DiskInfo d = cbVt.SelectedItem as DiskInfo;
+            if (d == null || d.Identity == isoSpaceFor) return;
+            isoSpaceFor = d.Identity;
+            long gb = d.Size / 1073741824L;
+            if (gb < 24)
+            {
+                chkImagesPart.Checked = false;      // too small to be worth splitting
+                return;
+            }
+            long suggested = gb >= 200 ? 32 : (gb >= 100 ? 24 : (gb >= 48 ? 16 : 8));
+            decimal max = Math.Max(4, gb - 8);
+            nudIsoGb.Maximum = max;
+            nudIsoGb.Value = Math.Min(max, Math.Max(4, suggested));
+            chkImagesPart.Checked = true;
+        }
+
+        // Switches the image tab between "save" and "restore".
+        private void UpdateImageMode()
+        {
+            bool save = rbSave.Checked;
+            lblImgDrive.Text = save ? "Drive to save:" : "Drive to restore onto - everything on this drive will be erased:";
+            btnImgStart.Text = save ? "Save image" : "Restore image";
+            chkImgSkipBad.Enabled = save;
+            string keep = Identity(cbImg);
+            cbImg.Items.Clear();
+            foreach (DiskInfo d in allDisks)
+                if (save || !d.HostsWindows) cbImg.Items.Add(d);
+            Reselect(cbImg, keep);
+        }
+
+        // ---------------------------------------------------------------- drive list
+
+        // quiet: called automatically after a plug / unplug; says nothing unless the list really changed.
+        private void RefreshDisks(bool quiet)
+        {
+            string src = Identity(cbSrc), dst = Identity(cbDst), vt = Identity(cbVt);
+            List<DiskInfo> disks;
+            try
+            {
+                Cursor = Cursors.WaitCursor;
+                disks = Inventory.List();
+            }
+            catch (Exception ex)
+            {
+                Cursor = Cursors.Default;
+                if (!quiet) AppendLog("Could not list the drives: " + ex.Message);
+                return;
+            }
+            Cursor = Cursors.Default;
+
+            StringBuilder signature = new StringBuilder();
+            foreach (DiskInfo d in disks) signature.Append(d).Append('\n');
+            bool changed = signature.ToString() != lastDriveSignature;
+            if (quiet && !changed) return;
+            lastDriveSignature = signature.ToString();
+
+            cbSrc.Items.Clear();
+            cbDst.Items.Clear();
+            cbVt.Items.Clear();
+            foreach (DiskInfo d in disks)
+            {
+                cbSrc.Items.Add(d);
+                // The drive Windows is running from can be copied FROM but is never offered as a target.
+                if (!d.HostsWindows)
+                {
+                    cbDst.Items.Add(d);
+                    cbVt.Items.Add(d);
+                }
+            }
+            Reselect(cbSrc, src);
+            Reselect(cbDst, dst);
+            Reselect(cbVt, vt);
+            allDisks = disks;
+            UpdateImageMode();
+            FillWimDrives();
+            UpdateInfo();
+            AppendLog((quiet ? "Drives changed - list updated: " : "Found ") + disks.Count + " drive(s).");
+            if (cbDst.Items.Count == 0)
+                AppendLog("No drive can be used as a destination yet - plug in the drive you want to copy to.");
+        }
+
+        private static string Identity(ComboBox cb)
+        {
+            DiskInfo d = cb.SelectedItem as DiskInfo;
+            return d == null ? null : d.Identity;
+        }
+
+        private static void Reselect(ComboBox cb, string identity)
+        {
+            if (identity == null) return;
+            for (int i = 0; i < cb.Items.Count; i++)
+            {
+                if (((DiskInfo)cb.Items[i]).Identity == identity)
+                {
+                    cb.SelectedIndex = i;
+                    return;
+                }
+            }
+        }
+
+        private void UpdateInfo()
+        {
+            DiskInfo s = cbSrc.SelectedItem as DiskInfo;
+            DiskInfo d = cbDst.SelectedItem as DiskInfo;
+            lblInfo.ForeColor = SystemColors.ControlText;
+            if (s == null || d == null)
+            {
+                lblInfo.Text = "Pick the drive to copy from and the drive to copy to.";
+                return;
+            }
+            if (s.Number == d.Number)
+            {
+                lblInfo.ForeColor = Color.Firebrick;
+                lblInfo.Text = "Source and destination are the same drive - pick two different drives.";
+                return;
+            }
+            if (d.Size < s.Size)
+            {
+                lblInfo.ForeColor = Color.Firebrick;
+                lblInfo.Text = "The destination (" + Util.Size(d.Size) + ") is smaller than the source (" + Util.Size(s.Size) +
+                               "). A whole-drive copy needs a destination at least as big as the source.";
+                return;
+            }
+            string text = "All " + Util.Size(s.Size) + " of disk " + s.Number + " will be copied over disk " + d.Number + ".";
+            if (d.Size > s.Size)
+                text += " The extra " + Util.Size(d.Size - s.Size) + " on the destination stays unused until you extend a partition into it.";
+            if (s.HostsWindows)
+                text += " Note: the source is the Windows drive this PC is running from, so it is copied while in use.";
+            lblInfo.Text = text;
+        }
+
+        // ---------------------------------------------------------------- clone
+
+        // Checks the two picked drives; returns false (after telling the user) if they cannot be used.
+        private bool PickedPair(out DiskInfo src, out DiskInfo dst)
+        {
+            src = cbSrc.SelectedItem as DiskInfo;
+            dst = cbDst.SelectedItem as DiskInfo;
+            if (src == null || dst == null) { Info("Pick both a source and a destination drive first."); return false; }
+            if (src.Number == dst.Number) { Info("Source and destination must be two different drives."); return false; }
+            if (dst.HostsWindows) { Info("That is the drive Windows is running from - it cannot be the destination."); return false; }
+            if (dst.Size < src.Size)
+            {
+                Info("The destination (" + Util.Size(dst.Size) + ") is smaller than the source (" + Util.Size(src.Size) +
+                     "). Use a destination that is at least as big.");
+                return false;
+            }
+            if (src.SectorSize > 0 && dst.SectorSize > 0 && src.SectorSize != dst.SectorSize)
+            {
+                Info("These two drives use different sector sizes (" + src.SectorSize + " and " + dst.SectorSize +
+                     " bytes). A sector-by-sector copy between them would not be readable or bootable, so it is not allowed.");
+                return false;
+            }
+            return true;
+        }
+
+        private void StartTest()
+        {
+            DiskInfo src, dst;
+            if (!PickedPair(out src, out dst)) return;
+            bool verify = chkVerify.Checked;
+            StartOp(delegate(Job j) { TestWork(j, src, dst, verify); });
+        }
+
+        private void StartClone()
+        {
+            DiskInfo src, dst;
+            if (!PickedPair(out src, out dst)) return;
+
+            string details =
+                "FROM:  " + src + "\r\n\r\n" +
+                "TO:      " + dst + "\r\n\r\n" +
+                "Everything on the TO drive - all partitions and files - will be permanently replaced by a copy of the FROM drive." +
+                (src.HostsWindows
+                    ? "\r\n\r\nThe FROM drive is in use by Windows right now. The copy will be like a PC that lost power: it normally " +
+                      "boots fine, but files that were being written during the copy may be damaged."
+                    : "");
+            using (EraseConfirm dlg = new EraseConfirm("Disk " + dst.Number + " will be completely erased.", details))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            }
+
+            bool verify = chkVerify.Checked;
+            bool skipBad = chkSkipBad.Checked;
+            StartOp(delegate(Job j) { CloneWork(j, src, dst, verify, skipBad); });
+        }
+
+        private static void CheckUnchanged(DiskInfo picked, string role)
+        {
+            DiskInfo now = Inventory.Find(picked.Number);
+            if (now == null || now.Identity != picked.Identity)
+                throw new InvalidOperationException("The " + role + " drive changed or was unplugged after you picked it. " +
+                    "Nothing was erased. Pick the drives again.");
+            if (role != "source" && now.HostsWindows)
+                throw new InvalidOperationException("The " + role + " is the drive Windows is running from. Nothing was erased.");
+        }
+
+        private const string BadSourceAdvice = "\r\n\r\nThe source drive has a damaged area. Tick \"Keep going if the source has " +
+            "unreadable sectors\" and start again to copy everything that can still be read.";
+
+        // The source can be read at its start and end. Returns its exact size. Changes nothing.
+        private static long PreflightSource(DiskInfo src, bool skipBad)
+        {
+            using (DeviceIO input = new DeviceIO(src.Number, false))
+            {
+                long length = input.Length;
+                byte[] probe = new byte[1024 * 1024];
+                int n = (int)Math.Min((long)probe.Length, length);
+                try
+                {
+                    if (input.Read(0, probe, n) != n)
+                        throw new IOException("Read failed: the start of the source drive could not be read.");
+                    if (length > n && input.Read(length - n, probe, n) != n)
+                        throw new IOException("Read failed: the end of the source drive could not be read.");
+                }
+                catch (DeviceGoneException) { throw; }
+                catch (IOException ex)
+                {
+                    if (!skipBad) throw new IOException(ex.Message + " Nothing was changed." + BadSourceAdvice);
+                }
+                return length;
+            }
+        }
+
+        // The destination can be opened for writing and really is big enough. Changes nothing.
+        private static void PreflightDest(DiskInfo dst, long length)
+        {
+            using (DeviceIO output = new DeviceIO(dst.Number, true))
+            {
+                if (output.Length < length)
+                    throw new IOException("The destination (" + Util.Size(output.Length) + ") is smaller than what has to be written (" +
+                        Util.Size(length) + "). Nothing was erased.");
+            }
+        }
+
+        // Everything that can be checked without changing anything. Returns the exact size of the source.
+        private static long Preflight(DiskInfo src, DiskInfo dst, bool skipBad)
+        {
+            CheckUnchanged(src, "source");
+            CheckUnchanged(dst, "destination");
+            long length = PreflightSource(src, skipBad);
+            PreflightDest(dst, length);
+            return length;
+        }
+
+        // Windows can take a moment to release a disk after it was erased.
+        private static DeviceIO OpenForWriting(int diskNumber)
+        {
+            for (int attempt = 1; ; attempt++)
+            {
+                try { return new DeviceIO(diskNumber, true); }
+                catch (IOException)
+                {
+                    if (attempt >= 5) throw;
+                    Thread.Sleep(1000);
+                }
+            }
+        }
+
+        // Dry run: proves this PC can open and read the drives, and estimates how long a clone takes.
+        private static void TestWork(Job job, DiskInfo src, DiskInfo dst, bool verify)
+        {
+            job.Begin("Checking both drives", 0);
+            long length = Preflight(src, dst, false);
+            job.Log("Both drives opened. Source: " + Util.Size(length) + ". The destination can be opened for writing and is big enough.");
+
+            const int chunksPerSample = 16;     // 64 MB at the start, middle and end
+            long chunk = CopyEngine.Chunk;
+            long[] starts = { 0, (length / 2 / chunk) * chunk, ((length - chunksPerSample * chunk) / chunk) * chunk };
+            long read = 0;
+            Stopwatch watch = new Stopwatch();
+            job.Begin("Measuring how fast the source reads", 3 * chunksPerSample * chunk);
+            using (DeviceIO input = new DeviceIO(src.Number, false))
+            {
+                byte[] buffer = new byte[CopyEngine.Chunk];
+                foreach (long start in starts)
+                {
+                    if (start < 0) continue;
+                    for (int i = 0; i < chunksPerSample; i++)
+                    {
+                        job.ThrowIfCancelled();
+                        long pos = start + i * chunk;
+                        if (pos + chunk > length) break;
+                        watch.Start();
+                        if (input.Read(pos, buffer, CopyEngine.Chunk) != CopyEngine.Chunk)
+                            throw new IOException("Read failed: the source returned less data than expected at byte " + pos + "." + BadSourceAdvice);
+                        watch.Stop();
+                        read += chunk;
+                        job.Add(chunk);
+                    }
+                }
+            }
+
+            StringBuilder sum = new StringBuilder("Test passed - nothing was changed on either drive.\r\n\r\n" +
+                "Disk " + src.Number + " can be read and disk " + dst.Number + " can be opened for writing.");
+            double seconds = watch.Elapsed.TotalSeconds;
+            if (read > 0 && seconds > 0.05)
+            {
+                double speed = read / seconds;
+                double estimate = length / speed * (verify ? 2 : 1);
+                sum.Append("\r\n\r\nThe source reads at about ").Append(Util.Size((long)speed)).Append("/s, so cloning all ")
+                   .Append(Util.Size(length)).Append(verify ? " and checking the copy" : "").Append(" should take roughly ")
+                   .Append(Util.Duration(estimate)).Append(" - longer if the destination drive is slower.");
+            }
+            job.Summary = sum.ToString();
+        }
+
+        // Erases the destination disk, writes `length` bytes from `input` onto it and checks the result.
+        // readAdvice: extra help appended when reading the input fails (null for none).
+        private static void WriteDisk(Job job, IBlockIO input, long length, DiskInfo dst, bool verify, bool skipBad,
+                                      string sourceName, string readAdvice)
+        {
+            job.ThrowIfCancelled();
+            job.Begin("Erasing the destination's partition table", 0);
+            job.Log("Erasing disk " + dst.Number + "...");
+            job.DestinationErased = true;
+            DiskPart.Clean(dst.Number);
+
+            using (DeviceIO output = OpenForWriting(dst.Number))
+            {
+                if (output.Length < length)
+                    throw new IOException("The destination turned out to be too small (" +
+                        Util.Size(output.Length) + ", " + Util.Size(length) + " needed).");
+
+                ulong[] hashes = verify ? CopyEngine.NewHashTable(length) : null;
+                job.Log("Copying " + Util.Size(length) + " from " + sourceName + " to disk " + dst.Number + "...");
+                job.Begin("Copying", length);
+                try
+                {
+                    CopyEngine.Copy(job, input, output, length, true, skipBad, hashes);
+                }
+                catch (DeviceGoneException) { throw; }
+                catch (IOException ex)
+                {
+                    if (readAdvice != null && !skipBad && ex.Message.IndexOf("Read failed", StringComparison.Ordinal) >= 0)
+                        throw new IOException(ex.Message + readAdvice);
+                    throw;
+                }
+                job.Log("Copy finished.");
+
+                if (verify)
+                {
+                    job.Log("Reading the new drive back to check it...");
+                    job.Begin("Checking the copy", length);
+                    CopyEngine.Verify(job, output, length, hashes);
+                    if (job.MismatchBlocks > 0)
+                        throw new IOException("The check failed: " + job.MismatchBlocks + " of the 4 MB blocks read back from the new drive " +
+                            "are not what was written (first one at byte " + job.FirstMismatch + "). The destination drive, its cable or " +
+                            "its USB port is faulty - or it is a fake-capacity USB stick. Do not trust this copy.");
+                    job.Log("Check passed.");
+                }
+                output.Flush();
+                output.UpdateProperties();
+            }
+        }
+
+        // Runs a step that may erase a disk, and makes cancellations and failures say what state it was left in.
+        private static void Guarded(Job job, Action body)
+        {
+            try
+            {
+                body();
+            }
+            catch (OperationCanceledException)
+            {
+                if (job.DestinationErased)
+                    job.Log("The destination was already erased and holds an incomplete copy - run it again or re-format it before using it.");
+                else
+                    job.Log("Nothing was erased.");
+                throw;
+            }
+            catch (Exception ex)
+            {
+                if (!job.DestinationErased) throw;
+                throw new IOException(ex.Message + "\r\n\r\nThe destination drive was already erased and does not hold a usable copy. " +
+                    "Fix the problem and run it again, or re-format the drive.");
+            }
+        }
+
+        private const string SameIdNote = "\r\n\r\nThe new drive has the same disk ID as the original, so Windows keeps it offline (or hides its " +
+            "letters) while both are connected. That is normal: unplug it and use it on its own. Do not bring it \"Online\" in Disk " +
+            "Management while the original is connected, because that changes its ID and can stop it booting.";
+
+        private static void CloneWork(Job job, DiskInfo src, DiskInfo dst, bool verify, bool skipBad)
+        {
+            job.Begin("Checking both drives", 0);
+            long length = Preflight(src, dst, skipBad);
+            job.Log("Both drives respond. Source size: " + Util.Size(length) + ".");
+
+            List<SafeFileHandle> locks = new List<SafeFileHandle>();
+            try
+            {
+                Guarded(job, delegate
+                {
+                    if (!src.HostsWindows && VolumeLock.TryLockAll(Inventory.Find(src.Number), locks))
+                        job.Log("Source drive locked, so nothing can change it during the copy.");
+                    else
+                        job.Log("Source drive is in use and could not be locked - copying it live. " +
+                                "For a cleaner copy, close programs using it (or clone it from the boot menu with Rescuezilla).");
+
+                    using (DeviceIO input = new DeviceIO(src.Number, false))
+                    {
+                        if (input.Length != length)
+                            throw new IOException("The source drive changed while it was being checked. Nothing was erased.");
+                        WriteDisk(job, input, length, dst, verify, skipBad, "disk " + src.Number, BadSourceAdvice);
+                    }
+                });
+            }
+            finally
+            {
+                VolumeLock.Release(locks);
+            }
+
+            StringBuilder sum = new StringBuilder();
+            sum.Append("Disk ").Append(src.Number).Append(" was copied to disk ").Append(dst.Number).Append(".");
+            if (verify)
+                sum.Append("\r\n\r\nChecked: everything read back from the new drive matches what was written.");
+            if (job.BadBytes > 0)
+            {
+                job.SummaryIsWarning = true;
+                sum.Append("\r\n\r\n").Append(Util.Size(job.BadBytes)).Append(" of the source could not be read and was filled with zeros. " +
+                    "The source drive is failing - files in those areas are damaged in the copy.");
+            }
+            sum.Append(SameIdNote);
+            if (dst.Size > src.Size)
+                sum.Append("\r\n\r\nThe destination is bigger than the source; extend the last partition in Disk Management later to use the extra space.");
+            job.Summary = sum.ToString();
+        }
+
+        // ---------------------------------------------------------------- image files
+
+        // Drive -> image file. The image is a plain sector-by-sector copy (".img"), the format
+        // Rescuezilla, 7-Zip, virtual machines and dd all understand.
+        private static void SaveImageWork(Job job, DiskInfo src, string path, bool verify, bool skipBad)
+        {
+            job.Begin("Checking the drive", 0);
+            CheckUnchanged(src, "source");
+            long length = PreflightSource(src, skipBad);
+            job.Log("Drive responds. Size: " + Util.Size(length) + ".");
+
+            List<SafeFileHandle> locks = new List<SafeFileHandle>();
+            bool complete = false;
+            try
+            {
+                if (!src.HostsWindows && VolumeLock.TryLockAll(Inventory.Find(src.Number), locks))
+                    job.Log("Drive locked, so nothing can change it while it is saved.");
+                else
+                    job.Log("The drive is in use and could not be locked - saving it live.");
+
+                using (DeviceIO input = new DeviceIO(src.Number, false))
+                using (FileIO output = new FileIO(path, true))
+                {
+                    output.TrySetSparse();
+                    ulong[] hashes = verify ? CopyEngine.NewHashTable(length) : null;
+                    job.Log("Saving disk " + src.Number + " to " + path + "...");
+                    job.Begin("Saving the image", length);
+                    try
+                    {
+                        CopyEngine.Copy(job, input, output, length, false, skipBad, hashes, true);
+                        output.SetLength(length);
+                        output.Flush();
+                    }
+                    catch (DeviceGoneException) { throw; }
+                    catch (IOException ex)
+                    {
+                        int code = Marshal.GetHRForException(ex) & 0xFFFF;
+                        if (code == 112 || code == 39)
+                            throw new IOException("The drive the image is being saved to is full. Free some space or save the image somewhere else.");
+                        if (!skipBad && ex.Message.IndexOf("Read failed", StringComparison.Ordinal) >= 0)
+                            throw new IOException(ex.Message + BadSourceAdvice);
+                        throw;
+                    }
+
+                    if (verify)
+                    {
+                        job.Log("Reading the image back to check it...");
+                        job.Begin("Checking the image", length);
+                        CopyEngine.Verify(job, output, length, hashes);
+                        if (job.MismatchBlocks > 0)
+                            throw new IOException("The check failed: " + job.MismatchBlocks + " of the 4 MB blocks read back from the image file " +
+                                "are not what was written. The drive the image was saved to (or its cable / USB port) is faulty.");
+                        job.Log("Check passed.");
+                    }
+                }
+                complete = true;
+            }
+            finally
+            {
+                VolumeLock.Release(locks);
+                if (!complete)
+                {
+                    try { File.Delete(path); } catch (Exception) { }
+                }
+            }
+
+            StringBuilder sum = new StringBuilder("Disk " + src.Number + " was saved to\r\n" + path);
+            if (verify) sum.Append("\r\n\r\nChecked: the image reads back exactly as it was written.");
+            if (job.BadBytes > 0)
+            {
+                job.SummaryIsWarning = true;
+                sum.Append("\r\n\r\n").Append(Util.Size(job.BadBytes)).Append(" of the drive could not be read and is zeros in the image. " +
+                    "The drive is failing.");
+            }
+            sum.Append("\r\n\r\nTo put it back on a drive: \"Restore an image file onto a drive\" here, or Restore in Rescuezilla from the boot menu.");
+            job.Summary = sum.ToString();
+        }
+
+        // Image file -> drive.
+        private static void RestoreImageWork(Job job, string path, DiskInfo dst, bool verify)
+        {
+            job.Begin("Checking the image and the drive", 0);
+            CheckUnchanged(dst, "destination");
+            using (FileIO input = new FileIO(path, false))
+            {
+                long length = input.Length;
+                if (length <= 0 || length % 512 != 0)
+                    throw new IOException("This file is not a whole-drive image (its size is not a whole number of sectors). Nothing was erased.");
+                if (dst.SectorSize > 512 && length % dst.SectorSize != 0)
+                    throw new IOException("This image does not fit the " + dst.SectorSize + "-byte sectors of the destination drive. Nothing was erased.");
+                PreflightDest(dst, length);
+                job.Log("Image: " + Util.Size(length) + ". The destination can be opened for writing and is big enough.");
+                Guarded(job, delegate { WriteDisk(job, input, length, dst, verify, false, "the image", null); });
+            }
+
+            StringBuilder sum = new StringBuilder("The image was restored onto disk " + dst.Number + ".");
+            if (verify)
+                sum.Append("\r\n\r\nChecked: everything read back from the drive matches the image.");
+            sum.Append("\r\n\r\nIf the drive this image was made from is also connected, Windows keeps the restored one offline because " +
+                "both have the same disk ID - unplug one of them.");
+            if (dst.Size > new FileInfo(path).Length)
+                sum.Append("\r\n\r\nThe drive is bigger than the image; extend the last partition in Disk Management later to use the extra space.");
+            job.Summary = sum.ToString();
+        }
+
+        // ---------------------------------------------------------------- Windows image (WIM) tab
+
+        private TabPage BuildWimTab()
+        {
+            TabPage page = new TabPage("Windows image (WIM)");
+            page.UseVisualStyleBackColor = true;
+            page.Size = PageSize;
+
+            rbWimApply.Text = "Put a Windows image (.wim) onto a drive and make it bootable";
+            rbWimApply.Checked = true;
+            rbWimApply.SetBounds(12, 10, 410, 22);
+            rbWimApply.CheckedChanged += delegate { UpdateWimMode(); };
+
+            rbWimCapture.Text = "Save a Windows drive into a .wim (backup)";
+            rbWimCapture.SetBounds(430, 10, 304, 22);
+
+            Label l1 = new Label();
+            l1.Text = "WIM file:";
+            l1.SetBounds(12, 36, 300, 18);
+
+            txtWim.SetBounds(12, 54, 620, 23);
+            txtWim.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            txtWim.Leave += delegate { LoadEditions(false); };
+
+            btnWimBrowse.Text = "Browse...";
+            btnWimBrowse.SetBounds(640, 52, 94, 27);
+            btnWimBrowse.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnWimBrowse.Click += delegate { BrowseWim(); };
+
+            lblWimWhat.SetBounds(12, 84, 722, 18);
+
+            cbWimEdition.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbWimEdition.SetBounds(12, 102, 722, 24);
+            cbWimEdition.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            txtWimName.SetBounds(12, 102, 722, 23);
+            txtWimName.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            txtWimName.Text = "Windows backup";
+
+            lblWimDrive.SetBounds(12, 132, 722, 18);
+
+            cbWimDrive.DropDownStyle = ComboBoxStyle.DropDownList;
+            cbWimDrive.SetBounds(12, 150, 722, 24);
+            cbWimDrive.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+
+            chkWimOption.SetBounds(12, 182, 722, 22);
+
+            Label hint = new Label();
+            hint.Text = "A .wim holds Windows as files (what Windows Setup, DISM and NTLite use). It is much smaller than a whole-drive " +
+                        "image and fits a drive of any size.";
+            hint.SetBounds(12, 208, 560, 40);
+
+            btnWimStart.SetBounds(584, 216, 150, 30);
+            btnWimStart.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            btnWimStart.Click += delegate { StartWim(); };
+
+            page.Controls.AddRange(new Control[] { rbWimApply, rbWimCapture, l1, txtWim, btnWimBrowse, lblWimWhat, cbWimEdition,
+                                                   txtWimName, lblWimDrive, cbWimDrive, chkWimOption, hint, btnWimStart });
+            UpdateWimMode();
+            return page;
+        }
+
+        private void UpdateWimMode()
+        {
+            bool apply = rbWimApply.Checked;
+            lblWimWhat.Text = apply ? "Edition inside the file:" : "Name for this backup:";
+            cbWimEdition.Visible = apply;
+            txtWimName.Visible = !apply;
+            lblWimDrive.Text = apply ? "Drive to put Windows on - everything on this drive will be erased:" : "Drive (partition) to save:";
+            chkWimOption.Text = apply ? "This is for an old PC without UEFI (legacy BIOS / MBR)" : "Make the file as small as possible (slower)";
+            chkWimOption.Checked = false;
+            btnWimStart.Text = apply ? "Install image" : "Save as WIM";
+            FillWimDrives();
+        }
+
+        // Whole drives when installing an image, single partitions when saving one.
+        private void FillWimDrives()
+        {
+            object selected = cbWimDrive.SelectedItem;
+            string keep = selected == null ? null : selected.ToString();
+            cbWimDrive.Items.Clear();
+            if (rbWimApply.Checked)
+            {
+                foreach (DiskInfo d in allDisks)
+                    if (!d.HostsWindows) cbWimDrive.Items.Add(d);
+            }
+            else
+            {
+                string windowsDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                char running = string.IsNullOrEmpty(windowsDir) ? '\0' : char.ToUpperInvariant(windowsDir[0]);
+                foreach (DiskInfo d in allDisks)
+                {
+                    foreach (PartInfo p in d.Parts)
+                    {
+                        if (p.Letter == '\0' || p.Letter == running) continue;     // the running Windows cannot be captured: its files are in use
+                        VolumeItem v = new VolumeItem();
+                        v.Letter = p.Letter;
+                        v.Label = p.Label;
+                        v.Size = p.Size;
+                        v.DiskNumber = d.Number;
+                        v.DiskName = d.Name;
+                        cbWimDrive.Items.Add(v);
+                    }
+                }
+            }
+            if (keep == null) return;
+            for (int i = 0; i < cbWimDrive.Items.Count; i++)
+            {
+                if (cbWimDrive.Items[i].ToString() == keep)
+                {
+                    cbWimDrive.SelectedIndex = i;
+                    return;
+                }
+            }
+        }
+
+        private string WimPath()
+        {
+            string path = txtWim.Text.Trim().Trim('"');
+            if (path.Length == 0) return "";
+            try { return Path.GetFullPath(path); }
+            catch (Exception) { return ""; }
+        }
+
+        // Reads which editions a .wim contains (a file can hold several, e.g. Home and Pro).
+        private void LoadEditions(bool complain)
+        {
+            if (!rbWimApply.Checked) return;
+            string path = WimPath();
+            if (path == editionsFor && cbWimEdition.Items.Count > 0) return;
+            cbWimEdition.Items.Clear();
+            editionsFor = "";
+            if (path.Length == 0 || !File.Exists(path))
+            {
+                if (complain) Info("Choose the .wim file first (Browse...).");
+                return;
+            }
+            try
+            {
+                Cursor = Cursors.WaitCursor;
+                foreach (WimEdition e in Wim.Editions(path)) cbWimEdition.Items.Add(e);
+                editionsFor = path;
+                if (cbWimEdition.Items.Count > 0) cbWimEdition.SelectedIndex = 0;
+                else if (complain) Info("Windows found no images inside that file.");
+            }
+            catch (Exception ex)
+            {
+                if (complain) Info(ex.Message);
+                else AppendLog("Could not read " + path + ": " + ex.Message);
+            }
+            finally
+            {
+                Cursor = Cursors.Default;
+            }
+        }
+
+        private void BrowseWim()
+        {
+            string start = ImagesRoot();
+            if (rbWimApply.Checked)
+            {
+                using (OpenFileDialog dlg = new OpenFileDialog())
+                {
+                    dlg.Title = "Choose the Windows image";
+                    dlg.Filter = "Windows images (*.wim;*.esd)|*.wim;*.esd|All files (*.*)|*.*";
+                    if (start != null) dlg.InitialDirectory = start;
+                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                    txtWim.Text = dlg.FileName;
+                }
+                LoadEditions(true);
+            }
+            else
+            {
+                using (SaveFileDialog dlg = new SaveFileDialog())
+                {
+                    dlg.Title = "Save the Windows image as";
+                    dlg.Filter = "Windows image (*.wim)|*.wim";
+                    dlg.DefaultExt = "wim";
+                    dlg.OverwritePrompt = false;        // asked once, when the save starts
+                    dlg.FileName = "Windows-" + DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".wim";
+                    if (start != null) dlg.InitialDirectory = start;
+                    if (dlg.ShowDialog(this) == DialogResult.OK) txtWim.Text = dlg.FileName;
+                }
+            }
+        }
+
+        private void StartWim()
+        {
+            string path = WimPath();
+            if (path.Length == 0) { Info("Choose the .wim file first (Browse...)."); return; }
+            if (rbWimApply.Checked) StartApplyWim(path);
+            else StartCaptureWim(path);
+        }
+
+        private void StartApplyWim(string path)
+        {
+            if (!File.Exists(path)) { Info("That file was not found."); return; }
+            if (path.EndsWith(".swm", StringComparison.OrdinalIgnoreCase)) { Info("Split images (.swm) are not supported - use the single .wim file."); return; }
+            LoadEditions(true);
+            WimEdition edition = cbWimEdition.SelectedItem as WimEdition;
+            if (edition == null) return;
+            DiskInfo disk = cbWimDrive.SelectedItem as DiskInfo;
+            if (disk == null) { Info("Pick the drive to put Windows on."); return; }
+            if (disk.HostsWindows) { Info("That is the drive Windows is running from - it cannot be used."); return; }
+            char letter = RootLetter(path);
+            if (letter != '\0' && HasLetter(disk, letter))
+            {
+                Info("The .wim file is stored on the drive you are about to erase. Pick a different drive, or move the file first.");
+                return;
+            }
+            long needed = edition.Size + 3L * 1024 * 1024 * 1024;
+            if (edition.Size > 0 && disk.Size < needed)
+            {
+                Info("That drive is too small: this image needs about " + Util.Size(needed) + " and the drive has " + Util.Size(disk.Size) + ".");
+                return;
+            }
+
+            bool legacy = chkWimOption.Checked;
+            string details =
+                "IMAGE:  " + Path.GetFileName(path) + "  -  " + edition.Name + "\r\n\r\n" +
+                "TO:        " + disk + "\r\n\r\n" +
+                "Everything on the TO drive will be permanently erased. Windows from the image is then unpacked onto it and the " +
+                "drive is made bootable for " + (legacy ? "old PCs without UEFI (legacy BIOS)." : "UEFI PCs (all PCs that can run Windows 11).");
+            using (EraseConfirm dlg = new EraseConfirm("Disk " + disk.Number + " will be completely erased.", details))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            }
+            StartOp(delegate(Job j) { ApplyWimWork(j, path, edition, disk, legacy); });
+        }
+
+        private void StartCaptureWim(string path)
+        {
+            VolumeItem volume = cbWimDrive.SelectedItem as VolumeItem;
+            if (volume == null) { Info("Pick the drive (partition) to save."); return; }
+            if (Path.GetExtension(path).Length == 0) path += ".wim";
+            string folder = Path.GetDirectoryName(path);
+            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) { Info("That folder does not exist."); return; }
+            char letter = RootLetter(path);
+            if (letter == volume.Letter)
+            {
+                Info("The .wim cannot be saved onto the drive that is being saved. Choose a folder on another drive.");
+                return;
+            }
+
+            // How much is on the source, and what the place for the file can take.
+            long used = -1;
+            try
+            {
+                DriveInfo source = new DriveInfo(volume.Root);
+                used = source.TotalSize - source.TotalFreeSpace;
+            }
+            catch (Exception) { }
+            if (letter != '\0')
+            {
+                try
+                {
+                    DriveInfo target = new DriveInfo(letter + ":\\");
+                    if (string.Equals(target.DriveFormat, "FAT32", StringComparison.OrdinalIgnoreCase) && used > 4294967296L)
+                    {
+                        Info("Drive " + letter + ": is formatted FAT32, which cannot hold a file bigger than 4 GB. Save the .wim to an NTFS or exFAT drive.");
+                        return;
+                    }
+                    long free = target.AvailableFreeSpace;
+                    if (used > 0 && free < used / 3)
+                    {
+                        if (MessageBox.Show(this, "Drive " + volume.Letter + ": holds " + Util.Size(used) + " but drive " + letter + ": has only " +
+                            Util.Size(free) + " free. The .wim is compressed, but that is probably not enough room. Try anyway?", "DriveCloner",
+                            MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                    }
+                }
+                catch (Exception) { }
+            }
+            if (File.Exists(path))
+            {
+                if (MessageBox.Show(this, Path.GetFileName(path) + " already exists and will be replaced.", "DriveCloner",
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            }
+
+            txtWim.Text = path;
+            string target2 = path;
+            string name = txtWimName.Text;
+            bool smallest = chkWimOption.Checked;
+            StartOp(delegate(Job j) { CaptureWimWork(j, volume, target2, name, smallest); });
+        }
+
+        // Two drive letters nothing is using: one for the small boot partition, one for Windows.
+        private static void PickLetters(out char system, out char windows)
+        {
+            string used = "";
+            foreach (DriveInfo d in DriveInfo.GetDrives()) used += char.ToUpperInvariant(d.Name[0]);
+            system = '\0';
+            windows = '\0';
+            foreach (char c in "STUVRQPONMLKJIHGZYXW")
+            {
+                if (used.IndexOf(c) >= 0) continue;
+                if (system == '\0') { system = c; continue; }
+                windows = c;
+                break;
+            }
+            if (windows == '\0') throw new IOException("No free drive letters are left on this PC. Nothing was erased.");
+        }
+
+        // .wim -> drive: partition the disk, unpack Windows onto it, write the boot files.
+        private static void ApplyWimWork(Job job, string wimPath, WimEdition edition, DiskInfo dst, bool legacy)
+        {
+            job.Begin("Checking the drive", 0);
+            CheckUnchanged(dst, "destination");
+            PreflightDest(dst, 1);
+            char system, windows;
+            PickLetters(out system, out windows);
+            char sys = system, win = windows;
+            string firmware = legacy ? "BIOS" : "UEFI";
+            bool hasWindows = false;
+
+            Guarded(job, delegate
+            {
+                job.Cancelable = false;
+                job.Begin("Preparing the drive", 0);
+                job.Log("Erasing disk " + dst.Number + " and creating the partitions Windows needs...");
+                job.DestinationErased = true;
+                try
+                {
+                    DiskPart.PrepareWindowsDisk(dst.Number, firmware, sys, win);
+                }
+                catch (IOException ex)
+                {
+                    if (legacy) throw;
+                    // Windows refuses an EFI partition on some USB sticks; use the layout that boots both ways instead.
+                    job.Log("The UEFI layout was refused (" + ex.Message.Split('\r')[0] + ") - using the layout for USB sticks.");
+                    firmware = "ALL";
+                    DiskPart.PrepareWindowsDisk(dst.Number, firmware, sys, win);
+                }
+
+                job.Cancelable = true;
+                job.Log("Unpacking \"" + edition.Name + "\" from " + wimPath + "...");
+                Wim.Apply(job, wimPath, edition.Index, win + ":\\");
+                job.Cancelable = false;
+
+                hasWindows = Directory.Exists(win + ":\\Windows\\System32");
+                if (hasWindows)
+                {
+                    Wim.MakeBootable(job, win + ":\\", sys, firmware);
+                    job.Log("Boot files written (" + firmware + ").");
+                }
+                try { DiskPart.RemoveLetter(sys); } catch (Exception) { }
+            });
+
+            StringBuilder sum = new StringBuilder();
+            if (hasWindows)
+            {
+                sum.Append("\"" + edition.Name + "\" is now on disk " + dst.Number + " and the drive is bootable (" +
+                    (firmware == "UEFI" ? "UEFI" : (firmware == "BIOS" ? "legacy BIOS" : "UEFI and legacy BIOS")) + ").");
+                sum.Append("\r\n\r\nPut the drive in the PC it is for and start it. The first start takes longer: Windows detects the hardware, " +
+                           "and an image that was prepared with Sysprep runs its first-time setup.");
+            }
+            else
+            {
+                job.SummaryIsWarning = true;
+                sum.Append("The files from the image are now on disk " + dst.Number + ", but the image has no Windows folder, so nothing was made bootable.");
+            }
+            sum.Append("\r\n\r\nFor now the new partition shows up here as drive " + win + ":");
+            job.Summary = sum.ToString();
+        }
+
+        // Partition -> .wim.
+        private static void CaptureWimWork(Job job, VolumeItem volume, string wimPath, string name, bool smallest)
+        {
+            job.Begin("Checking the drive", 0);
+            if (!Directory.Exists(volume.Root))
+                throw new IOException("Drive " + volume.Letter + ": is no longer there.");
+            bool complete = false;
+            try
+            {
+                if (File.Exists(wimPath)) File.Delete(wimPath);
+                job.Log("Saving drive " + volume.Letter + ": into " + wimPath + "...");
+                Wim.Capture(job, volume.Root, wimPath, name, smallest);
+                complete = true;
+            }
+            finally
+            {
+                if (!complete)
+                {
+                    try { File.Delete(wimPath); } catch (Exception) { }
+                }
+            }
+
+            string folder = Path.GetDirectoryName(wimPath);
+            bool kit = RestoreKit.Write(folder);
+            StringBuilder sum = new StringBuilder("Drive " + volume.Letter + ": was saved to\r\n" + wimPath +
+                "  (" + Util.Size(new FileInfo(wimPath).Length) + ")");
+            sum.Append("\r\n\r\nTo put it onto a drive: choose \"Put a Windows image onto a drive\" on this tab.");
+            if (kit)
+                sum.Append("\r\n\r\nTo restore it on a PC from the boot menu, see \"" + RestoreKit.ReadmeName + "\" in the same folder.");
+            sum.Append("\r\n\r\nIf this image is meant for other PCs, the Windows in it should have been prepared with Sysprep (generalize) first.");
+            job.Summary = sum.ToString();
+        }
+
+        // ---------------------------------------------------------------- Ventoy
+
+        private void StartVentoyInstall()
+        {
+            DiskInfo d = cbVt.SelectedItem as DiskInfo;
+            if (d == null) { Info("Pick the drive to set up first."); return; }
+            if (d.HostsWindows) { Info("That is the drive Windows is running from - it cannot be used."); return; }
+
+            long reserveMb = 0;
+            string layout = "Afterwards the drive shows up as a normal drive called \"Ventoy\". Copy ISO files onto it and it will " +
+                            "offer them in a menu when a PC boots from it.";
+            if (chkImagesPart.Checked)
+            {
+                long isoGb = (long)nudIsoGb.Value;
+                long totalMb = d.Size / (1024 * 1024);
+                reserveMb = totalMb - isoGb * 1024;
+                if (reserveMb < 4096)
+                {
+                    Info("This drive is too small to split that way. Lower the space for boot ISO files, or untick the IMAGES partition.");
+                    return;
+                }
+                layout = "Afterwards it shows up as two drives: \"Ventoy\" (" + isoGb + " GB, for the ISO files offered in the boot menu) " +
+                         "and \"IMAGES\" (about " + Util.Size(reserveMb * 1024 * 1024) + ", for your backups).";
+            }
+
+            string details = "DRIVE:  " + d + "\r\n\r\n" +
+                "Ventoy will be installed on this drive and everything on it will be permanently erased.\r\n\r\n" + layout;
+            using (EraseConfirm dlg = new EraseConfirm("Disk " + d.Number + " will be completely erased.", details))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            }
+
+            bool gpt = chkGpt.Checked;
+            bool secureBoot = chkSecureBoot.Checked;
+            StartOp(delegate(Job j)
+            {
+                j.Begin("Preparing", 0);
+                string exe = Ventoy.Ensure(j);
+                j.ThrowIfCancelled();
+                CheckUnchanged(d, "selected");
+                Ventoy.Install(j, exe, d.Number, gpt, secureBoot, reserveMb);
+                j.Log("Ventoy installed on disk " + d.Number + ".");
+
+                // Wait for Windows to give the new "Ventoy" volume a letter.
+                string root = Ventoy.WaitForLabelled(d.Number, "Ventoy");
+
+                string images = null;
+                string partProblem = null;
+                if (reserveMb > 0)
+                {
+                    j.Begin("Creating the IMAGES partition", 0);
+                    try
+                    {
+                        DiskPart.CreateImagesPartition(d.Number);
+                        images = Ventoy.WaitForLabelled(d.Number, "IMAGES");
+                        j.Log("IMAGES partition created" + (images != null ? " (drive " + images.Substring(0, 2) + ")." : "."));
+                    }
+                    catch (Exception ex)
+                    {
+                        partProblem = ex.Message.Split('\r')[0];
+                        j.Log("Could not create the IMAGES partition: " + ex.Message);
+                    }
+                }
+
+                j.OpenPath = root;
+                StringBuilder sum = new StringBuilder("The boot-menu drive is ready on disk " + d.Number);
+                if (root != null) sum.Append(" - \"Ventoy\" is drive ").Append(root.Substring(0, 2));
+                if (images != null) sum.Append(", \"IMAGES\" is drive ").Append(images.Substring(0, 2));
+                sum.Append(".\r\n\r\nNext: press \"3. Add backup / restore tool\" to put Rescuezilla on it, and \"2. Add ISO / WIM files...\" for " +
+                           "anything else you want in the menu (Windows or Linux installers, for example).");
+                if (images != null && RestoreKit.Write(images))
+                    sum.Append("\r\n\r\nTo restore Windows images (.wim) from the boot menu, read \"" + RestoreKit.ReadmeName + "\" on the IMAGES drive.");
+                if (partProblem != null)
+                {
+                    j.SummaryIsWarning = true;
+                    sum.Append("\r\n\r\nThe IMAGES partition could not be created (" + partProblem + "). The boot menu itself works. Keep backups on " +
+                               "another drive, or make a partition in the empty space with Windows Disk Management.");
+                }
+                if (secureBoot)
+                    sum.Append("\r\n\r\nOn a PC with Secure Boot, the very first boot shows a one-time blue \"enroll key\" screen - " +
+                               "follow it once and it will not ask again on that PC.");
+                j.Summary = sum.ToString();
+            });
+        }
+
+        // The "Ventoy" partition of the drive picked on the boot-menu tab, e.g. "F:\\".
+        // Returns null after telling the user what is wrong.
+        private string PickedVentoyRoot()
+        {
+            DiskInfo picked = cbVt.SelectedItem as DiskInfo;
+            if (picked == null) { Info("Pick the boot-menu drive first."); return null; }
+            DiskInfo d;
+            try { d = Inventory.Find(picked.Number); }
+            catch (Exception ex) { Info("Could not read the drive list: " + ex.Message); return null; }
+            if (d == null || d.Identity != picked.Identity) { Info("That drive is no longer connected."); RefreshDisks(true); return null; }
+
+            string root = null;
+            bool labelled = false;
+            foreach (PartInfo p in d.Parts)
+            {
+                if (p.Letter == '\0') continue;
+                string candidate = p.Letter + ":\\";
+                if (string.Equals(p.Label, "Ventoy", StringComparison.OrdinalIgnoreCase)) { root = candidate; labelled = true; break; }
+                if (root == null) root = candidate;
+            }
+            if (root == null)
+            {
+                Info("This drive has no drive letter yet. If you just set it up, unplug the drive and plug it back in.");
+                return null;
+            }
+            if (!labelled)
+            {
+                if (MessageBox.Show(this, "Drive " + root + " is not labelled \"Ventoy\", so it may not be a boot-menu drive " +
+                    "(use step 1 first). Put the files on " + root + " anyway?", "DriveCloner",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return null;
+            }
+            return root;
+        }
+
+        private void StartAddRescue()
+        {
+            string root = PickedVentoyRoot();
+            if (root == null) return;
+            string existing = RescueTool.FindExisting(root);
+            if (existing != null)
+            {
+                Info("Rescuezilla is already on this drive (" + Path.GetFileName(existing) + "). Delete that file first if you want a fresh download.");
+                return;
+            }
+            StartOp(delegate(Job j)
+            {
+                string file = RescueTool.Download(j, root);
+                j.Summary = Path.GetFileName(file) + " is now on the boot-menu drive.\r\n\r\n" +
+                    "To use it: start a PC from this drive, choose Rescuezilla in the menu, then Backup, Restore or Clone.\r\n\r\n" +
+                    "Save backups to the IMAGES partition. Rescuezilla's own backups are compressed and only hold the used part of a drive; " +
+                    "it can also restore the .img files made on the \"Image file\" tab here.";
+            });
+        }
+
+        // ---------------------------------------------------------------- image tab
+
+        private static char RootLetter(string path)
+        {
+            if (path.Length >= 3 && path[1] == ':' && char.IsLetter(path[0])) return char.ToUpperInvariant(path[0]);
+            return '\0';
+        }
+
+        private static bool HasLetter(DiskInfo disk, char letter)
+        {
+            foreach (PartInfo p in disk.Parts)
+                if (p.Letter == letter) return true;
+            return false;
+        }
+
+        // The drive called IMAGES (made by "Set up the drive"), or null.
+        private string ImagesRoot()
+        {
+            foreach (DiskInfo d in allDisks)
+                foreach (PartInfo p in d.Parts)
+                    if (p.Letter != '\0' && string.Equals(p.Label, "IMAGES", StringComparison.OrdinalIgnoreCase))
+                        return p.Letter + ":\\";
+            return null;
+        }
+
+        private void BrowseImage()
+        {
+            string start = ImagesRoot();
+            if (rbSave.Checked)
+            {
+                using (SaveFileDialog dlg = new SaveFileDialog())
+                {
+                    dlg.Title = "Save the drive image as";
+                    dlg.Filter = "Drive image (*.img)|*.img";
+                    dlg.DefaultExt = "img";
+                    dlg.OverwritePrompt = false;        // asked once, when the save starts
+                    DiskInfo disk = cbImg.SelectedItem as DiskInfo;
+                    StringBuilder name = new StringBuilder();
+                    foreach (char c in (disk != null ? disk.Name : "drive"))
+                        name.Append(char.IsLetterOrDigit(c) ? c : '-');
+                    dlg.FileName = name.ToString().Trim('-') + "-" + DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture) + ".img";
+                    if (start != null) dlg.InitialDirectory = start;
+                    if (dlg.ShowDialog(this) == DialogResult.OK) txtImg.Text = dlg.FileName;
+                }
+            }
+            else
+            {
+                using (OpenFileDialog dlg = new OpenFileDialog())
+                {
+                    dlg.Title = "Choose the drive image to restore";
+                    dlg.Filter = "Drive images (*.img;*.dd;*.raw;*.bin)|*.img;*.dd;*.raw;*.bin|All files (*.*)|*.*";
+                    if (start != null) dlg.InitialDirectory = start;
+                    if (dlg.ShowDialog(this) == DialogResult.OK) txtImg.Text = dlg.FileName;
+                }
+            }
+        }
+
+        private void StartImage()
+        {
+            DiskInfo disk = cbImg.SelectedItem as DiskInfo;
+            if (disk == null) { Info("Pick the drive first."); return; }
+            string path = txtImg.Text.Trim().Trim('"');
+            if (path.Length == 0) { Info("Choose the image file first (Browse...)."); return; }
+            try { path = Path.GetFullPath(path); }
+            catch (Exception) { Info("That file name is not valid."); return; }
+            if (rbSave.Checked) StartSaveImage(disk, path);
+            else StartRestoreImage(disk, path);
+        }
+
+        private void StartSaveImage(DiskInfo disk, string path)
+        {
+            if (Path.GetExtension(path).Length == 0) path += ".img";
+            string folder = Path.GetDirectoryName(path);
+            if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) { Info("That folder does not exist."); return; }
+
+            char letter = RootLetter(path);
+            if (letter != '\0' && HasLetter(disk, letter))
+            {
+                Info("The image cannot be saved onto the drive that is being saved. Choose a folder on another drive.");
+                return;
+            }
+
+            // Room and file-system limits of the place the image goes to (skipped when Windows cannot tell, e.g. a network share).
+            string fileSystem = "";
+            long free = -1;
+            if (letter != '\0')
+            {
+                try
+                {
+                    DriveInfo info = new DriveInfo(letter + ":\\");
+                    fileSystem = info.DriveFormat ?? "";
+                    free = info.AvailableFreeSpace;
+                    if (File.Exists(path)) free += new FileInfo(path).Length;
+                }
+                catch (Exception) { free = -1; }
+            }
+            if (string.Equals(fileSystem, "FAT32", StringComparison.OrdinalIgnoreCase) && disk.Size >= 4294967296L)
+            {
+                Info("Drive " + letter + ": is formatted FAT32, which cannot hold a file bigger than 4 GB. Save the image to an NTFS or exFAT drive.");
+                return;
+            }
+            if (free >= 0 && free < disk.Size)
+            {
+                if (!string.Equals(fileSystem, "NTFS", StringComparison.OrdinalIgnoreCase))
+                {
+                    Info("Not enough room: the image needs " + Util.Size(disk.Size) + " but drive " + letter + ": has " + Util.Size(free) + " free.");
+                    return;
+                }
+                if (MessageBox.Show(this, "The image can grow to " + Util.Size(disk.Size) + " but drive " + letter + ": has only " + Util.Size(free) +
+                    " free.\r\n\r\nParts of the source that are completely empty (zeros) take no room in the image, so it may still fit - " +
+                    "that is common with SSDs, less so with hard disks. Try anyway?", "DriveCloner",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            }
+            if (File.Exists(path))
+            {
+                if (MessageBox.Show(this, Path.GetFileName(path) + " already exists and will be replaced.", "DriveCloner",
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            }
+
+            txtImg.Text = path;
+            string target = path;
+            bool verify = chkImgVerify.Checked;
+            bool skipBad = chkImgSkipBad.Checked;
+            StartOp(delegate(Job j) { SaveImageWork(j, disk, target, verify, skipBad); });
+        }
+
+        private void StartRestoreImage(DiskInfo disk, string path)
+        {
+            if (!File.Exists(path)) { Info("That image file was not found."); return; }
+            if (disk.HostsWindows) { Info("That is the drive Windows is running from - it cannot be the destination."); return; }
+            char letter = RootLetter(path);
+            if (letter != '\0' && HasLetter(disk, letter))
+            {
+                Info("The image file is stored on the drive you are about to erase. Pick a different destination drive.");
+                return;
+            }
+
+            long length;
+            bool looksRight;
+            try
+            {
+                length = new FileInfo(path).Length;
+                using (FileStream fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+                {
+                    byte[] first = new byte[512];
+                    looksRight = fs.Read(first, 0, 512) == 512 && first[510] == 0x55 && first[511] == 0xAA;
+                }
+            }
+            catch (Exception ex) { Info("Could not open the image: " + ex.Message); return; }
+
+            if (length > disk.Size)
+            {
+                Info("The image (" + Util.Size(length) + ") is bigger than the destination drive (" + Util.Size(disk.Size) +
+                     "). Use a drive at least as big as the one the image was made from.");
+                return;
+            }
+            if (!looksRight)
+            {
+                if (MessageBox.Show(this, "This file does not look like an image of a whole drive (it has no partition table). " +
+                    "Restore it anyway?", "DriveCloner", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+            }
+
+            string details =
+                "IMAGE:  " + path + "  (" + Util.Size(length) + ")\r\n\r\n" +
+                "TO:        " + disk + "\r\n\r\n" +
+                "Everything on the TO drive - all partitions and files - will be permanently replaced by the contents of the image.";
+            using (EraseConfirm dlg = new EraseConfirm("Disk " + disk.Number + " will be completely erased.", details))
+            {
+                if (dlg.ShowDialog(this) != DialogResult.OK) return;
+            }
+
+            bool verify = chkImgVerify.Checked;
+            StartOp(delegate(Job j) { RestoreImageWork(j, path, disk, verify); });
+        }
+
+        private void StartAddImages()
+        {
+            string root = PickedVentoyRoot();
+            if (root == null) return;
+
+            string[] files;
+            using (OpenFileDialog ofd = new OpenFileDialog())
+            {
+                ofd.Title = "Choose the images to put on the multi-boot drive";
+                ofd.Filter = "Bootable images (*.iso;*.img;*.wim;*.vhd;*.vhdx;*.efi)|*.iso;*.img;*.wim;*.vhd;*.vhdx;*.efi|All files (*.*)|*.*";
+                ofd.Multiselect = true;
+                if (ofd.ShowDialog(this) != DialogResult.OK) return;
+                files = ofd.FileNames;
+            }
+
+            long total = 0;
+            List<string> existing = new List<string>();
+            foreach (string f in files)
+            {
+                total += new FileInfo(f).Length;
+                if (File.Exists(Path.Combine(root, Path.GetFileName(f)))) existing.Add(Path.GetFileName(f));
+            }
+            long free = 0;
+            try { free = new DriveInfo(root).AvailableFreeSpace; } catch (Exception) { }
+            if (free > 0 && total > free && existing.Count == 0)
+            {
+                Info("Not enough room: the files need " + Util.Size(total) + " but " + root + " has " + Util.Size(free) + " free.");
+                return;
+            }
+            if (existing.Count > 0)
+            {
+                if (MessageBox.Show(this, "These files are already on the drive and will be replaced:\r\n\r\n" +
+                    string.Join("\r\n", existing.ToArray()), "DriveCloner",
+                    MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
+            }
+
+            string destRoot = root;
+            long grandTotal = total;
+            StartOp(delegate(Job j)
+            {
+                j.Begin("Copying images", grandTotal);
+                foreach (string f in files)
+                {
+                    string name = Path.GetFileName(f);
+                    string target = Path.Combine(destRoot, name);
+                    j.Phase = "Copying " + name;
+                    j.Log("Copying " + name + " (" + Util.Size(new FileInfo(f).Length) + ")...");
+                    bool complete = false;
+                    try
+                    {
+                        using (FileIO input = new FileIO(f, false))
+                        using (FileIO output = new FileIO(target, true))
+                        {
+                            CopyEngine.Copy(j, input, output, input.Length, false, false, null);
+                        }
+                        complete = true;
+                    }
+                    finally
+                    {
+                        if (!complete)
+                        {
+                            try { File.Delete(target); } catch (Exception) { }
+                        }
+                    }
+                }
+                bool anyWim = false;
+                foreach (string f in files)
+                    if (f.EndsWith(".wim", StringComparison.OrdinalIgnoreCase)) anyWim = true;
+                string pluginProblem = anyWim ? Ventoy.EnsureWimPlugin(j, destRoot) : null;
+
+                StringBuilder sum = new StringBuilder(files.Length + " file(s) copied to " + destRoot +
+                    ". Use \"Safely remove hardware\" before unplugging the drive.");
+                if (anyWim)
+                    sum.Append("\r\n\r\nAbout .wim files: only WinPE-type ones (such as boot.wim) start from the menu. A Windows installation " +
+                               "image (install.wim, or a backup you made) does not start by itself - put it onto a drive with the " +
+                               "\"Windows image (WIM)\" tab, or with Restore-WIM.cmd from the boot menu.");
+                if (pluginProblem != null)
+                {
+                    j.SummaryIsWarning = true;
+                    sum.Append("\r\n\r\n").Append(pluginProblem);
+                }
+                j.Summary = sum.ToString();
+            });
+        }
+
+        private void UseLocalVentoyZip()
+        {
+            if (job != null && !job.Finished) return;
+            using (OpenFileDialog ofd = new OpenFileDialog())
+            {
+                ofd.Title = "Choose the Ventoy Windows zip (ventoy-x.x.xx-windows.zip)";
+                ofd.Filter = "Ventoy zip (*.zip)|*.zip";
+                if (ofd.ShowDialog(this) != DialogResult.OK) return;
+                try
+                {
+                    Cursor = Cursors.WaitCursor;
+                    string exe = Ventoy.Unpack(ofd.FileName);
+                    AppendLog("Ventoy unpacked to " + Path.GetDirectoryName(exe) + ". \"Install Ventoy\" will now use it.");
+                }
+                catch (Exception ex)
+                {
+                    Info("Could not use that zip: " + ex.Message);
+                }
+                finally
+                {
+                    Cursor = Cursors.Default;
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------- running operations
+
+        private void StartOp(Action<Job> work)
+        {
+            Job j = new Job();
+            job = j;
+            lastPhase = "";
+            speed = 0;
+            SetBusy(true);
+
+            Thread t = new Thread(delegate()
+            {
+                try { Native.SetThreadExecutionState(Native.ES_CONTINUOUS | Native.ES_SYSTEM_REQUIRED); } catch (Exception) { }   // no sleep mid-copy
+                try
+                {
+                    work(j);
+                }
+                catch (OperationCanceledException)
+                {
+                    j.Cancelled = true;
+                }
+                catch (Exception ex)
+                {
+                    j.Error = ex.Message;
+                }
+                finally
+                {
+                    try { Native.SetThreadExecutionState(Native.ES_CONTINUOUS); } catch (Exception) { }
+                    j.Finished = true;
+                }
+            });
+            t.IsBackground = true;
+            t.Start();
+            timer.Start();
+        }
+
+        private void SetBusy(bool busy)
+        {
+            foreach (TabPage page in tabs.TabPages)
+                foreach (Control c in page.Controls)
+                    c.Enabled = !busy;
+            btnCancel.Enabled = busy;
+            if (!busy)
+            {
+                chkImgSkipBad.Enabled = rbSave.Checked;
+                nudIsoGb.Enabled = chkImagesPart.Checked;
+                bar.Style = ProgressBarStyle.Blocks;
+                bar.Value = 0;
+            }
+        }
+
+        private void OnTick()
+        {
+            Job j = job;
+            if (j == null) return;
+
+            bool finished = j.Finished;      // read before draining so the worker's last lines are not missed
+            string line;
+            while (j.TryTakeLog(out line)) AppendLog(line);
+
+            string phase = j.Phase;
+            long total = j.Total, done = j.Done;
+            DateTime now = DateTime.UtcNow;
+            if (phase != lastPhase)
+            {
+                lastPhase = phase;
+                lastDone = done;
+                lastSample = now;
+                speed = 0;
+            }
+            else
+            {
+                double dt = (now - lastSample).TotalSeconds;
+                if (dt >= 1.0)
+                {
+                    double inst = Math.Max(0, done - lastDone) / dt;
+                    speed = speed <= 0 ? inst : speed * 0.7 + inst * 0.3;
+                    lastDone = done;
+                    lastSample = now;
+                }
+            }
+
+            btnCancel.Enabled = j.Cancelable && !j.CancelRequested && !finished;
+
+            if (!finished)
+            {
+                if (total > 0)
+                {
+                    bar.Style = ProgressBarStyle.Blocks;
+                    bar.Value = (int)Math.Max(0, Math.Min(1000, done * 1000 / total));
+                    string text = phase + ":  " + (done * 100.0 / total).ToString("0.0", CultureInfo.InvariantCulture) + "%";
+                    if (j.ShowBytes)
+                    {
+                        text += "   " + Util.Size(done) + " of " + Util.Size(total);
+                        if (speed > 0)
+                        {
+                            text += "   " + Util.Size((long)speed) + "/s";
+                            string eta = Util.Duration((total - done) / speed);
+                            if (eta.Length > 0) text += "   about " + eta + " left";
+                        }
+                    }
+                    if (!j.CancelRequested) lblStatus.Text = text;
+                    Text = (done * 100 / total) + "% - " + phase + " - " + Title;     // visible on the taskbar too
+                }
+                else
+                {
+                    bar.Style = ProgressBarStyle.Marquee;
+                    if (!j.CancelRequested) lblStatus.Text = phase + "...";
+                }
+                return;
+            }
+
+            // finished
+            timer.Stop();
+            job = null;
+            Text = Title;
+            SetBusy(false);
+            RefreshDisks(true);
+            if (j.Cancelled)
+            {
+                lblStatus.Text = "Cancelled.";
+                AppendLog("Cancelled.");
+            }
+            else if (j.Error != null)
+            {
+                lblStatus.Text = "Failed.";
+                AppendLog("FAILED: " + j.Error);
+                MessageBox.Show(this, j.Error, "DriveCloner - failed", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            else
+            {
+                string summary = j.Summary ?? "Done.";
+                lblStatus.Text = "Done.";
+                AppendLog("DONE: " + summary);
+                if (j.OpenPath != null)
+                {
+                    try { Process.Start("explorer.exe", j.OpenPath); } catch (Exception) { }
+                }
+                MessageBox.Show(this, summary, "DriveCloner", MessageBoxButtons.OK,
+                    j.SummaryIsWarning ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
+            }
+        }
+
+        private void AppendLog(string line)
+        {
+            string stamp = line.Length == 0 ? "" : DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture) + "  ";
+            string text = stamp + line.Replace("\r\n\r\n", "\r\n").Replace("\r\n", "\r\n          ") + "\r\n";
+            txtLog.AppendText(text);
+            try { File.AppendAllText(LogPath, text); } catch (Exception) { }
+        }
+
+        private void Info(string text)
+        {
+            MessageBox.Show(this, text, "DriveCloner", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+    }
+
+    internal static class Program
+    {
+        [STAThread]
+        private static void Main()
+        {
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+
+            // Raw disk access needs administrator rights: restart elevated if we do not have them.
+            bool admin = false;
+            try
+            {
+                using (WindowsIdentity id = WindowsIdentity.GetCurrent())
+                {
+                    admin = new WindowsPrincipal(id).IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch (Exception) { }
+            if (!admin)
+            {
+                try
+                {
+                    ProcessStartInfo psi = new ProcessStartInfo(Application.ExecutablePath);
+                    psi.UseShellExecute = true;
+                    psi.Verb = "runas";
+                    Process.Start(psi);
+                }
+                catch (Exception)
+                {
+                    MessageBox.Show("DriveCloner needs administrator rights to read and write whole drives.",
+                        "DriveCloner", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                return;
+            }
+
+            // Two copies working on the same drives at once would be dangerous.
+            bool first;
+            using (Mutex single = new Mutex(true, "DriveCloner-single-instance", out first))
+            {
+                if (!first)
+                {
+                    MessageBox.Show("DriveCloner is already open - look for it on the taskbar.",
+                        "DriveCloner", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                Application.Run(new MainForm());
+            }
+        }
+    }
+}
