@@ -2598,6 +2598,41 @@ namespace DriveCloner
             return outList;
         }
 
+        // KEEP the Sysprep-blocking apps instead of removing them: provisions each one for ALL users (current and future)
+        // from its installed folder, so Sysprep no longer sees "installed for a user but not provisioned". Merely
+        // installing it for every existing user would NOT help - Sysprep needs it provisioned. Best effort: Windows
+        // refuses some packages (e.g. 0x8051100f, missing dependencies or license), so each one is verified afterwards.
+        // Returns one line per app ("OK <name>" provisioned / "FAILED <name> : why"); the caller removes the failures.
+        public static List<string> ProvisionBlockingAppx(string vm, string user, string password, List<string> names)
+        {
+            List<string> outList = new List<string>();
+            if (names == null || names.Count == 0) return outList;
+            StringBuilder arr = new StringBuilder();
+            foreach (string n in names) { if (arr.Length > 0) arr.Append(','); arr.Append("'").Append(n.Replace("'", "''")).Append("'"); }
+            try
+            {
+                string text = Ps.Must(string.Format(Cred, Ps.Q(user)) +
+                    "Invoke-Command -VMName " + Ps.Q(vm) + " -Credential $cred -ScriptBlock {\r\n" +
+                    "  $names = @(" + arr + ")\r\n" +
+                    "  foreach ($n in $names) {\r\n" +
+                    "    $p = Get-AppxPackage -AllUsers -Name $n -ErrorAction SilentlyContinue | Sort-Object Version -Descending | Select-Object -First 1\r\n" +
+                    "    if (-not $p -or -not $p.InstallLocation) { 'DCPROV FAILED ' + $n + ' : not installed / no install folder'; continue }\r\n" +
+                    "    try { Add-AppxProvisionedPackage -Online -FolderPath $p.InstallLocation -SkipLicense -ErrorAction Stop | Out-Null }\r\n" +
+                    "    catch { 'DCPROV FAILED ' + $n + ' : ' + $_.Exception.Message.Split([char]10)[0].Trim(); continue }\r\n" +
+                    "    if (Get-AppxProvisionedPackage -Online | Where-Object { $_.DisplayName -eq $n }) { 'DCPROV OK ' + $n }\r\n" +
+                    "    else { 'DCPROV FAILED ' + $n + ' : Windows did not keep it provisioned' }\r\n" +
+                    "  }\r\n" +
+                    "}\r\n", password, 600000, "Could not provision the blocking apps in VM " + vm + ".");
+                foreach (string raw in text.Replace("\r", "").Split('\n'))
+                {
+                    int i = raw.IndexOf("DCPROV ", StringComparison.Ordinal);
+                    if (i >= 0) outList.Add(raw.Substring(i + 7).Trim());
+                }
+            }
+            catch (Exception ex) { outList.Add("FAILED : " + ex.Message.Split('\r', '\n')[0]); }
+            return outList;
+        }
+
         public static void StartSysprep(string vm, string user, string password, bool quiet)
         {
             // /quiet hides Sysprep's window (and its error dialog) - good for an automated run, but a failure is then
@@ -3515,7 +3550,9 @@ namespace DriveCloner
                 sb.Append("State unclear - ImageState=" + (st.Length > 0 ? st : "(n/a)") + ", GeneralizationState=" + si.GeneralizationState + ".");
 
             if (si.ImageState.Length > 0) sb.Append("\r\n   ImageState = " + si.ImageState);
-            if (si.GeneralizationState >= 0) sb.Append("\r\n   GeneralizationState = " + si.GeneralizationState + (si.GeneralizationState == 7 ? " (7 = generalized)" : ""));
+            if (si.GeneralizationState >= 0) sb.Append("\r\n   GeneralizationState = " + si.GeneralizationState +
+                (si.GeneralizationState == 7 ? " (7 = resting value - normal on a non-generalized install too, so NOT a reliable 'generalized' signal; ImageState above is the one that counts)" :
+                 si.GeneralizationState == 4 ? " (4 = generalize / reseal-to-OOBE complete)" : ""));
             if (tagPresent) sb.Append("\r\n   Sysprep_succeeded.tag present");
             si.Summary = sb.ToString();
             return si;
@@ -7846,6 +7883,7 @@ namespace DriveCloner
         private readonly CheckBox chkVmSysprep = new CheckBox();
         private readonly CheckBox chkVmFixApps = new CheckBox();
         private readonly CheckBox chkVmReSysprep = new CheckBox();
+        private readonly CheckBox chkVmKeepApps = new CheckBox();
         private readonly CheckBox chkVmSysprepQuiet = new CheckBox();
         private readonly Label lblVmUser = new Label();
         private readonly TextBox txtVmUser = new TextBox();
@@ -11411,9 +11449,10 @@ namespace DriveCloner
             lblVmCpName.SetBounds(146, 116, 40, 18);
             txtVmCheckpointName.SetBounds(188, 112, 160, 23);   // blank = auto name "Before Sysprep (DriveCloner) <date>"
 
-            chkVmFixApps.Text = "Remove Sysprep-blocking Store apps automatically (needed to generalize)";
+            chkVmFixApps.Text = "Fix Sysprep-blocking Store apps automatically (needed to generalize)";
             chkVmFixApps.Checked = true;
             chkVmFixApps.SetBounds(356, 114, 378, 22);
+            chkVmFixApps.CheckedChanged += delegate { UpdateVmMode(); };
 
             lblVmInfo.SetBounds(12, 140, 722, 36);
             lblVmInfo.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -11432,9 +11471,15 @@ namespace DriveCloner
             chkVmSmall.Text = "Make the file as small as possible (slower)";
             chkVmSmall.SetBounds(12, 220, 270, 22);
 
-            chkVmReSysprep.Text = "If it's already Sysprepped, clear the (stale) marker and Sysprep again anyway";
+            chkVmReSysprep.Text = "Already Sysprepped? Clear the marker and Sysprep again";
             chkVmReSysprep.Checked = false;   // off by default: a VM that really is generalized is left as-is
-            chkVmReSysprep.SetBounds(12, 250, 722, 22);
+            chkVmReSysprep.SetBounds(12, 250, 350, 22);
+
+            // Keep the blocking apps: provision them for all users instead of removing them (best effort - any that
+            // Windows refuses to provision are still removed, so generalize can succeed).
+            chkVmKeepApps.Text = "Keep those apps: install them for all users (removes only ones that fail)";
+            chkVmKeepApps.Checked = false;
+            chkVmKeepApps.SetBounds(370, 250, 364, 22);
 
             Button btnVmSysprep = new Button();
             btnVmSysprep.Text = "Sysprep state";
@@ -11466,7 +11511,7 @@ namespace DriveCloner
 
             page.Controls.AddRange(new Control[] { rbVmHyperV, rbVmFile, cbVm, btnVmRefresh, txtVmFile, btnVmFileBrowse, chkVmSysprep,
                                                    lblVmUser, txtVmUser, lblVmPass, txtVmPass, chkVmSysprepQuiet, chkVmCheckpoint, lblVmCpName, txtVmCheckpointName, chkVmFixApps, lblVmInfo, l2, txtVmOut,
-                                                   btnVmOutBrowse, chkVmSmall, chkVmReSysprep, btnVmSysprep, btnExtractUsers, btnVmStart });
+                                                   btnVmOutBrowse, chkVmSmall, chkVmReSysprep, chkVmKeepApps, btnVmSysprep, btnExtractUsers, btnVmStart });
             UpdateVmMode();
             return page;
         }
@@ -11482,6 +11527,7 @@ namespace DriveCloner
             chkVmSysprep.Enabled = hv;
             lblVmUser.Enabled = txtVmUser.Enabled = lblVmPass.Enabled = txtVmPass.Enabled = chkVmCheckpoint.Enabled = chkVmFixApps.Enabled = chkVmSysprepQuiet.Enabled = chkVmReSysprep.Enabled = sysprep;
             txtVmCheckpointName.Enabled = sysprep && chkVmCheckpoint.Checked;
+            chkVmKeepApps.Enabled = sysprep && chkVmFixApps.Checked;
             btnVmStart.Text = sysprep ? "Sysprep and save" : "Save as WIM";
             lblVmInfo.Text = !hv
                 ? "Run Sysprep inside that VM yourself (sysprep /generalize /oobe /shutdown) and let it shut down. Then pick its disk " +
@@ -11653,7 +11699,8 @@ namespace DriveCloner
             txtVmPass.Text = "";
             bool quiet = chkVmSysprepQuiet.Checked;
             bool reSysprep = sysprep && chkVmReSysprep.Checked;
-            StartOp(delegate(Job j) { CaptureVmWork(j, vmName, disk, sysprep, user, password, checkpoint, path, smallest, fixApps, quiet, reSysprep, checkpointNameInput); });
+            bool keepApps = fixApps && chkVmKeepApps.Checked;
+            StartOp(delegate(Job j) { CaptureVmWork(j, vmName, disk, sysprep, user, password, checkpoint, path, smallest, fixApps, quiet, reSysprep, checkpointNameInput, keepApps); });
         }
 
         // Reads the accounts (and sysprep/deployment state) from a VM or image DISK file - offline, from its hives.
@@ -11955,7 +12002,7 @@ namespace DriveCloner
         }
 
         private static void CaptureVmWork(Job job, string vm, string disk, bool sysprep, string user, string password, bool checkpoint,
-                                          string wimPath, bool smallest, bool fixApps, bool quiet, bool reSysprep, string checkpointNameInput)
+                                          string wimPath, bool smallest, bool fixApps, bool quiet, bool reSysprep, string checkpointNameInput, bool keepApps)
         {
             job.ShowBytes = false;
             string checkpointName = null;
@@ -12094,6 +12141,9 @@ namespace DriveCloner
                 // Pre-check: the usual causes of a failed Sysprep, reported BEFORE the long wait (advisory - it does not block).
                 job.Begin("Checking the VM for things that make Sysprep fail", 0);
                 List<string> risks = HyperV.SysprepPrecheck(vm, user, password);
+                bool bitlockerOn = false;
+                foreach (string r in risks)
+                    if (r.StartsWith("BITLOCKER", StringComparison.OrdinalIgnoreCase)) bitlockerOn = true;
                 if (risks.Count == 0) job.Log("Sysprep pre-check: nothing suspicious found.");
                 else
                 {
@@ -12102,36 +12152,79 @@ namespace DriveCloner
                     int shown = 0;
                     foreach (string r in risks)
                     {
+                        // Collect EVERY blocking app (only the log is capped) - stopping here left apps past the cap unfixed.
                         if (r.StartsWith("APPX ", StringComparison.Ordinal)) appNames.Add(r.Substring(5).Trim());
-                        if (shown++ >= 25) { job.Log("   ... and " + (risks.Count - 25) + " more"); break; }
+                        if (shown == 25) job.Log("   ... and " + (risks.Count - 25) + " more");
+                        if (shown++ >= 25) continue;
                         job.Log(r.StartsWith("APPX ", StringComparison.Ordinal)
                             ? "   Store app installed for one user only: " + r.Substring(5) +
-                              (fixApps ? "   (will be removed so Sysprep can generalize)" : "   (fix: Get-AppxPackage " + r.Substring(5) + " | Remove-AppxPackage)")
+                              (!fixApps ? "   (fix: Get-AppxPackage " + r.Substring(5) + " | Remove-AppxPackage)"
+                               : keepApps ? "   (will be provisioned for all users; removed only if that fails)"
+                               : "   (will be removed so Sysprep can generalize)")
                             : "   " + r.Substring(r.IndexOf(' ') + 1));
                     }
 
-                    if (fixApps && appNames.Count > 0)
+                    List<string> toRemove = appNames;
+                    if (fixApps && keepApps && appNames.Count > 0)
                     {
-                        job.Begin("Removing " + appNames.Count + " Sysprep-blocking app(s)", 0);
+                        job.Begin("Provisioning " + appNames.Count + " Sysprep-blocking app(s) for all users", 0);
+                        List<string> failed = new List<string>();
+                        List<string> kept = new List<string>();
+                        foreach (string line in HyperV.ProvisionBlockingAppx(vm, user, password, appNames))
+                        {
+                            job.Log("   " + line);
+                            if (line.StartsWith("OK ", StringComparison.Ordinal)) kept.Add(line.Substring(3).Trim());
+                        }
+                        // Anything NOT confirmed provisioned (refused, or the whole call failed) would still block
+                        // Sysprep, so it falls back to removal.
+                        foreach (string n in appNames)
+                            if (!kept.Contains(n)) failed.Add(n);
+                        job.Log("Kept " + (appNames.Count - failed.Count) + " of " + appNames.Count + " blocking app(s) by provisioning them for all users." +
+                                (failed.Count > 0 ? " " + failed.Count + " could not be provisioned and will be removed instead so Sysprep can generalize." : ""));
+                        toRemove = failed;
+                    }
+
+                    if (fixApps && toRemove.Count > 0)
+                    {
+                        job.Begin("Removing " + toRemove.Count + " Sysprep-blocking app(s)", 0);
                         int okCount = 0;
-                        foreach (string line in HyperV.RemoveBlockingAppx(vm, user, password, appNames))
+                        foreach (string line in HyperV.RemoveBlockingAppx(vm, user, password, toRemove))
                         {
                             job.Log("   " + line);
                             if (line.StartsWith("OK ", StringComparison.Ordinal)) okCount++;
                         }
-                        job.Log("Removed " + okCount + " of " + appNames.Count + " blocking app(s)." +
-                                (okCount < appNames.Count ? " Any that failed may still block Sysprep." :
+                        job.Log("Removed " + okCount + " of " + toRemove.Count + " blocking app(s)." +
+                                (okCount < toRemove.Count ? " Any that failed may still block Sysprep." :
                                  " Sysprep should no longer be blocked by Store apps.") +
                                 " (A removed language pack can be re-added after deployment.)");
                     }
-                    else
+                    else if (!fixApps)
                         job.Log("Sysprep is started anyway; if it fails, remove the apps above inside the VM and try again.");
                 }
                 job.ThrowIfCancelled();
 
+                // Hard block: BitLocker protection ON on the OS drive makes Sysprep /generalize fail, and forcing it can
+                // leave the image in IMAGE_STATE_UNDEPLOYABLE (the failure we hit before). Stop now with clear guidance
+                // instead of starting a Sysprep that is going to fail.
+                if (bitlockerOn)
+                    throw new IOException("Sysprep cannot run: BitLocker protection is ON on the VM's Windows drive. " +
+                        "Sysprep /generalize refuses to run on a protected drive, and forcing it can leave the image " +
+                        "UNDEPLOYABLE. Inside the VM, turn protection off - run  manage-bde -off C:  and wait for it to " +
+                        "reach 0% (or  Disable-BitLocker -MountPoint C: ) - then capture again. " +
+                        "(Tip: if the drive must stay encrypted, Sysprep it first, then re-enable BitLocker after deployment.)");
+
+                // Collision guard: if a Sysprep is already running in the VM (e.g. one started by hand), do not launch a
+                // second one on top of it - that collision is what can drive the generalize into UNDEPLOYABLE. Let the one
+                // already in progress finish; the wait loop below monitors it to shutdown just the same.
                 job.Begin("Sysprep is running in the VM", 0);
-                HyperV.StartSysprep(vm, user, password, quiet);
-                job.Log("Sysprep started in the VM. It shuts the VM down when it has finished - usually within 2 to 15 minutes.");
+                bool? already = HyperV.SysprepRunning(vm, user, password);
+                if (already == true)
+                    job.Log("A Sysprep is ALREADY running in the VM - not starting another one. Waiting for the one in progress to finish.");
+                else
+                {
+                    HyperV.StartSysprep(vm, user, password, quiet);
+                    job.Log("Sysprep started in the VM. It shuts the VM down when it has finished - usually within 2 to 15 minutes.");
+                }
 
                 Stopwatch watch = Stopwatch.StartNew();
                 int notRunning = 0, idle = 0;
