@@ -3946,6 +3946,13 @@ namespace DriveCloner
         // names the exact component (e.g. the nwifi.sys driver refusing to load).
         private static string EnsureService()
         {
+            // If the WLAN stack was never grafted into this rescue ISO, no amount of service-starting can help. Say that
+            // plainly (with how to fix it) instead of letting WlanSvc fail with a confusing "service is not running".
+            if (WinPeBuilder.IsWinPe() &&
+                !File.Exists(Path.Combine(Environment.SystemDirectory, "wlansvc.dll")))
+                return "This rescue USB was built without WiFi support (no WLAN stack in the image). Rebuild the ISO with " +
+                       "\"Build rescue ISO\" and answer Yes to \"Add WiFi support\". For now, use a cable or USB tether.";
+
             StringBuilder notes = new StringBuilder();
             // Start the event log first, so a WiFi-service failure is actually recorded (and can go into the report).
             try { bool el; StartServiceNow("EventLog", 15000, out el); } catch (Exception) { }
@@ -3954,11 +3961,23 @@ namespace DriveCloner
             // NlaSvc (Network Location Awareness) + netprofm (Network List) must be RUNNING: WlanSvc and dot3svc register
             // with NLA's RPC endpoint "nlaplg" while starting. WinPE has both services but never starts them, so the call
             // failed with RPC_S_SERVER_UNAVAILABLE (1722) and both services quit with error 87 (found with an RPC trace).
+            string wcmErr = null;
             foreach (string dep in new string[] { "Ndisuio", "NativeWifiP", "vwififlt", "NlaSvc", "netprofm", "Wcmsvc", "EapHost" })
             {
                 bool started;
                 string e = StartServiceNow(dep, 15000, out started);
-                if (e != null) notes.Append("\r\n  ").Append(dep).Append(": ").Append(e);
+                if (e != null) { notes.Append("\r\n  ").Append(dep).Append(": ").Append(e); if (dep == "Wcmsvc") wcmErr = e; }
+            }
+            // WlanSvc depends on Wcmsvc (Windows Connection Manager). In WinPE Wcmsvc often quits with the SAME error 87
+            // as WlanSvc (the '-p' flag / service SID / required privileges), and then WlanSvc can never start because its
+            // dependency is down. Apply the same repair ladder to Wcmsvc first - without this, "Connect to WiFi" fails
+            // with a confusing "service is not running" even though it was tried.
+            if (wcmErr != null && WinPeBuilder.IsWinPe())
+            {
+                StringBuilder wcmRepairs = new StringBuilder();
+                string r = TryServiceRepairs("Wcmsvc", wcmRepairs);
+                notes.Append("\r\n  Wcmsvc repair: ").Append(r == null ? "STARTED after a repair" : "still failed").Append(wcmRepairs);
+                if (r == null) wcmErr = null;
             }
             bool wStarted;
             TraceStart();   // records the WiFi service's own messages during startup (WinPE only)
@@ -4074,6 +4093,44 @@ namespace DriveCloner
         // stopping at the first that lets it start. Every attempt and its result goes into `log`.
         private static string TryWlanSvcRepairs(StringBuilder log)
         {
+            return TryServiceRepairs("WlanSvc", log);
+        }
+
+        // Reads a service's launch command (ImagePath) WITHOUT expanding %SystemRoot% etc., so the repaired value can be
+        // written back unchanged except for the flag that was removed. null when the service/value is absent.
+        private static string ServiceImagePath(string name)
+        {
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                       @"SYSTEM\CurrentControlSet\Services\" + name))
+                    if (k != null) return k.GetValue("ImagePath", null,
+                        Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
+            }
+            catch (Exception) { }
+            return null;
+        }
+
+        // Removes a whitespace-delimited svchost flag ("-p", or "-s Name" with its value) from a command line, case-
+        // insensitively. Returns the command unchanged when the flag is absent.
+        private static string RemoveSvchostFlag(string cmd, string flag, bool hasValue)
+        {
+            if (string.IsNullOrEmpty(cmd)) return cmd;
+            string pattern = @"\s+" + System.Text.RegularExpressions.Regex.Escape(flag) + (hasValue ? @"\s+\S+" : @"(?=\s|$)");
+            return System.Text.RegularExpressions.Regex.Replace(cmd, pattern, "",
+                System.Text.RegularExpressions.RegexOptions.IgnoreCase).TrimEnd();
+        }
+
+        // Tries the likely causes of a WLAN svchost service (WlanSvc or its Wcmsvc dependency) quitting with error 87 in
+        // WinPE, one after another, stopping at the first that lets it start. The '-p'/'-s' repairs transform the service's
+        // OWN command line, so they are correct whether it runs as LocalSystem (WlanSvc) or LocalService (Wcmsvc). The
+        // hosted-network repair is WlanSvc-specific and skipped for other services. Every attempt and result goes into `log`.
+        private static string TryServiceRepairs(string svc, StringBuilder log)
+        {
+            string orig = ServiceImagePath(svc);
+            string noP = RemoveSvchostFlag(orig, "-p", false);
+            string noPS = RemoveSvchostFlag(noP, "-s", true);
+            bool isWlan = string.Equals(svc, "WlanSvc", StringComparison.OrdinalIgnoreCase);
             string[] what =
             {
                 "remove hosted-network settings copied from the source PC (encrypted for that PC only)",
@@ -4084,6 +4141,7 @@ namespace DriveCloner
             };
             for (int i = 0; i < what.Length; i++)
             {
+                if (i == 0 && !isWlan) continue;   // hosted-network settings only exist for WlanSvc
                 string change = null;
                 try
                 {
@@ -4093,17 +4151,17 @@ namespace DriveCloner
                                @"SYSTEM\CurrentControlSet\Services\WlanSvc\Parameters", true))
                             if (k != null) k.DeleteSubKeyTree("HostedNetworkSettings", false);
                     }
-                    else if (i == 1) change = SetServiceCommand("WlanSvc", @"%SystemRoot%\system32\svchost.exe -k LocalSystemNetworkRestricted -s Wlansvc", 0xFFFFFFFF);
-                    else if (i == 2) change = SetServiceCommand("WlanSvc", @"%SystemRoot%\system32\svchost.exe -k LocalSystemNetworkRestricted", 0x20);
-                    else if (i == 3) change = SetRequiredPrivileges("WlanSvc", "SeChangeNotifyPrivilege\0SeImpersonatePrivilege\0SeTcbPrivilege\0\0");
-                    else change = SetServiceSidType("WlanSvc", 0);
+                    else if (i == 1) change = orig == null ? "no ImagePath to edit" : SetServiceCommand(svc, noP, 0xFFFFFFFF);
+                    else if (i == 2) change = orig == null ? "no ImagePath to edit" : SetServiceCommand(svc, noPS, 0x20);
+                    else if (i == 3) change = SetRequiredPrivileges(svc, "SeChangeNotifyPrivilege\0SeImpersonatePrivilege\0SeTcbPrivilege\0\0");
+                    else change = SetServiceSidType(svc, 0);
                 }
                 catch (Exception ex) { change = ex.Message.Split('\r')[0]; }
                 if (change != null) { log.Append("\r\n  repair ").Append(i + 1).Append(" (").Append(what[i]).Append("): could not apply - ").Append(change); continue; }
                 bool st;
-                string e = StartServiceNow("WlanSvc", 30000, out st);
+                string e = StartServiceNow(svc, 30000, out st);
                 log.Append("\r\n  repair ").Append(i + 1).Append(" (").Append(what[i]).Append("): ")
-                   .Append(e == null ? "STARTED" : e + " | " + ServiceDiag("WlanSvc"));
+                   .Append(e == null ? "STARTED" : e + " | " + ServiceDiag(svc));
                 if (e == null) return null;
             }
             return "all repairs failed";
