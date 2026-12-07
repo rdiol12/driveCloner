@@ -245,7 +245,9 @@ namespace DriveCloner
     {
         private readonly ComboBox cbUnc = new FluentCombo();     // type a share, or pick a saved one
         private readonly CheckBox chkRemember = new FluentCheck();
+        private readonly CheckBox chkCompat = new FluentCheck();   // relax SMB security for old NAS (off by default)
         private readonly Button btnForget = new FluentButton();
+        private string defaultHint;   // the normal grey status line, restored when the compat box is unticked
         private readonly TextBox txtUser = new TextBox();
         private readonly TextBox txtPass = new TextBox();
         private readonly TextBox txtFile = new TextBox();
@@ -262,7 +264,7 @@ namespace DriveCloner
             Text = forRestore ? "DriveCloner - Restore from network (SMB)" : "DriveCloner - Network destination (SMB)";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(480, 276);
+            ClientSize = new Size(480, 310);
 
             Label l1 = new Label(); l1.Text = "Network folder  (\\\\server-or-IP\\share) - type one, or pick a saved one:"; l1.SetBounds(14, 12, 452, 18);
             cbUnc.DropDownStyle = ComboBoxStyle.DropDown; cbUnc.SetBounds(14, 32, 366, 23); cbUnc.Text = "\\\\";
@@ -274,6 +276,8 @@ namespace DriveCloner
             txtUser.SetBounds(60, 63, 180, 23);
             Label l3 = new Label(); l3.Text = "Password:"; l3.SetBounds(256, 66, 64, 18);
             txtPass.SetBounds(322, 63, 144, 23); txtPass.UseSystemPasswordChar = true;
+            ToolTip tip = new ToolTip();
+            tip.SetToolTip(txtUser, "For a domain account, use DOMAIN\\user or user@domain. Leave blank for a share that needs no sign-in.");
 
             chkRemember.SetBounds(60, 91, 406, 20);
             if (SavedShares.CanRememberPasswords)
@@ -284,24 +288,38 @@ namespace DriveCloner
                 chkRemember.Enabled = false;
             }
 
-            Label l4 = new Label(); l4.Text = "File name:"; l4.SetBounds(14, 124, 64, 18);
-            txtFile.SetBounds(80, 121, 386, 23); txtFile.Text = string.IsNullOrEmpty(suggestedFile) ? "pc-backup.wim" : suggestedFile;
+            chkCompat.Text = "Allow older / insecure servers (guest access, relax SMB signing) - old NAS only";
+            chkCompat.SetBounds(60, 115, 406, 20);
+            chkCompat.CheckedChanged += delegate
+            {
+                if (chkCompat.Checked)
+                {
+                    status.ForeColor = Theme.Warn;
+                    status.Text = "Insecure mode: allows unauthenticated guest access and turns off SMB signing for this session. " +
+                                  "Use only for a trusted local NAS you control.";
+                }
+                else { status.ForeColor = Theme.Sub; status.Text = defaultHint; }
+            };
+
+            Label l4 = new Label(); l4.Text = "File name:"; l4.SetBounds(14, 158, 64, 18);
+            txtFile.SetBounds(80, 155, 386, 23); txtFile.Text = string.IsNullOrEmpty(suggestedFile) ? "pc-backup.wim" : suggestedFile;
             l4.Visible = !forRestore; txtFile.Visible = !forRestore;   // restore browses for the file instead
 
-            Button btnTest = new FluentButton(); btnTest.Text = "Test connection"; btnTest.SetBounds(14, 158, 140, 28);
+            Button btnTest = new FluentButton(); btnTest.Text = "Test connection"; btnTest.SetBounds(14, 192, 140, 28);
             btnTest.Click += delegate { Test(); };
 
-            status.SetBounds(14, 194, 452, 40); status.ForeColor = Theme.Sub;
-            status.Text = forRestore
+            defaultHint = forRestore
                 ? "Enter the share and credentials, then Test. Next you'll pick the backup file on it. Tip: use the IP address."
                 : "Enter the share and credentials, then Test. Tip: use the IP address; use WIM for the backup.";
+            status.SetBounds(14, 228, 452, 40); status.ForeColor = Theme.Sub;
+            status.Text = defaultHint;
 
-            Button ok = new FluentButton(); ok.Text = forRestore ? "Connect && pick file" : "Use this share"; ok.SetBounds(238, 240, 140, 30); ok.DialogResult = DialogResult.OK;
-            Button cancel = new FluentButton(); cancel.Text = "Cancel"; cancel.SetBounds(386, 240, 80, 30); cancel.DialogResult = DialogResult.Cancel;
+            Button ok = new FluentButton(); ok.Text = forRestore ? "Connect && pick file" : "Use this share"; ok.SetBounds(238, 274, 140, 30); ok.DialogResult = DialogResult.OK;
+            Button cancel = new FluentButton(); cancel.Text = "Cancel"; cancel.SetBounds(386, 274, 80, 30); cancel.DialogResult = DialogResult.Cancel;
             ok.Click += delegate { if (!Commit()) { DialogResult = DialogResult.None; } };
             cancel.Click += delegate { Unmap(); };
 
-            Controls.AddRange(new Control[] { l1, cbUnc, btnForget, l2, txtUser, l3, txtPass, chkRemember, l4, txtFile, btnTest, status, ok, cancel });
+            Controls.AddRange(new Control[] { l1, cbUnc, btnForget, l2, txtUser, l3, txtPass, chkRemember, chkCompat, l4, txtFile, btnTest, status, ok, cancel });
             AcceptButton = btnTest; CancelButton = cancel;
             FormClosed += delegate { if (DialogResult != DialogResult.OK) Unmap(); };
 
@@ -366,6 +384,7 @@ namespace DriveCloner
         private string Map()
         {
             Unmap();
+            ApplyCompat();
             string unc = cbUnc.Text.Trim();
             if (!unc.StartsWith("\\\\") || unc.Length < 5) throw new IOException("Enter the share as \\\\server\\share (two backslashes).");
             char L = FreeLetter();
@@ -380,10 +399,28 @@ namespace DriveCloner
             {
                 string outText; lock (o) outText = o.ToString();
                 string tail = Proc.Tail(o, 6).Trim();
-                throw new IOException((tail.Length > 0 ? tail : "net use failed (code " + rc + ").") + NetUseHint(outText));
+                string extra = chkCompat.Checked ? "" :
+                    "\r\n\r\nFor an old NAS that uses guest access (or blocks with a security-policy / guest message), " +
+                    "tick \"Allow older / insecure servers\" and try again.";
+                throw new IOException((tail.Length > 0 ? tail : "net use failed (code " + rc + ").") + NetUseHint(outText) + extra);
             }
             mappedLetter = L.ToString();
             return mappedLetter;
+        }
+
+        // When "allow older / insecure servers" is ticked, relax the SMB client so an old NAS that uses unauthenticated
+        // guest access or no SMB signing can be reached. Best effort: the cmdlet may be absent in WinPE, and failures are
+        // ignored. These are machine-wide SMB client settings - in the rescue USB they live only in RAM; on a normal
+        // Windows they persist for this session (and are only applied when the user explicitly ticks the box).
+        private void ApplyCompat()
+        {
+            if (!chkCompat.Checked) return;
+            try
+            {
+                Ps.Run("try { Set-SmbClientConfiguration -EnableInsecureGuestLogons $true -RequireSecuritySigning $false " +
+                       "-Force -ErrorAction Stop } catch {}", null, 30000, new StringBuilder());
+            }
+            catch (Exception) { }
         }
 
         // Turns a raw "System error NN" from net.exe into actionable advice (above all error 67 in WinPE).
