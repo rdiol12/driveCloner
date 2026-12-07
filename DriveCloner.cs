@@ -13799,17 +13799,28 @@ namespace DriveCloner
             if (IsWimFile(path))
             {
                 if (path.EndsWith(".swm", StringComparison.OrdinalIgnoreCase)) return null;
-                // A short mount folder at the root of the system drive: in WinPE, DISM refuses (error 5) to mount into
-                // the profile folder under X:\Windows\System32\config\systemprofile where OpenedFolder lives.
-                string mnt = Path.Combine(Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\", @"DCMount\sp-wim-" + tag);
+                // DISM WIM mount in WinPE fails with error 5 (access denied) when the mount folder is on the X: RAM drive
+                // (and earlier also under X:\...\systemprofile). So try a real writable NTFS volume first - a short folder
+                // at its root - and only fall back to X: as a last resort, moving on to the next candidate on any failure.
+                string mnt = null;
                 bool mounted = false;
+                int rc = -1;
+                StringBuilder o = new StringBuilder();
                 try
                 {
-                    Directory.CreateDirectory(mnt);
-                    job.Log("Mounting the image read-only to read its registry (nothing is changed)...");
-                    StringBuilder o = new StringBuilder();
-                    int rc = Proc.Run(dism, "/Mount-Image /ImageFile:\"" + path + "\" /Index:1 /MountDir:\"" + mnt + "\" /ReadOnly", job, null, o);
-                    if (rc != 0)
+                    foreach (string root in WimMountRoots())
+                    {
+                        mnt = Path.Combine(root, @"DCMount\sp-wim-" + tag);
+                        try { if (Directory.Exists(mnt)) Directory.Delete(mnt, true); } catch (Exception) { }
+                        Directory.CreateDirectory(mnt);
+                        job.Log("Mounting the image read-only to read its registry on " + root + " (nothing is changed)...");
+                        o = new StringBuilder();
+                        rc = Proc.Run(dism, "/Mount-Image /ImageFile:\"" + path + "\" /Index:1 /MountDir:\"" + mnt + "\" /ReadOnly", job, null, o);
+                        if (rc == 0) { mounted = true; break; }
+                        job.Log("  mount on " + root + " failed (DISM " + rc + "): " + Proc.Tail(o, 1));
+                        try { if (Directory.Exists(mnt)) Directory.Delete(mnt, true); } catch (Exception) { }
+                    }
+                    if (!mounted)
                     {
                         job.Log("Could not mount the .wim to check it (DISM " + rc + "): " + Proc.Tail(o, 2));
                         // Fallback without mounting: the image's own description (inside every .wim). DriveCloner names
@@ -13819,7 +13830,6 @@ namespace DriveCloner
                         else job.Log("The image's description does not say either - skipping the sysprep check.");
                         return hint;
                     }
-                    mounted = true;
                     string sw = Path.Combine(mnt, @"Windows\System32\config\SOFTWARE");
                     string sy = Path.Combine(mnt, @"Windows\System32\config\SYSTEM");
                     bool tg = File.Exists(Path.Combine(mnt, @"Windows\System32\Sysprep\Sysprep_succeeded.tag"));
@@ -13829,7 +13839,7 @@ namespace DriveCloner
                 finally
                 {
                     if (mounted) { try { Proc.Run(dism, "/Unmount-Image /MountDir:\"" + mnt + "\" /Discard", job, null, new StringBuilder()); } catch (Exception) { } }
-                    try { if (Directory.Exists(mnt)) Directory.Delete(mnt, true); } catch (Exception) { }
+                    try { if (mnt != null && Directory.Exists(mnt)) Directory.Delete(mnt, true); } catch (Exception) { }
                 }
             }
 
@@ -13890,6 +13900,36 @@ namespace DriveCloner
                 if (child != null) { try { File.Delete(child); } catch (Exception) { } }
                 if (tempVhd != null) { try { File.Delete(tempVhd); } catch (Exception) { } }
             }
+        }
+
+        // Volume roots to try as a DISM WIM read-only mount location, best first: a real fixed NTFS volume (most free
+        // space), then a removable NTFS one, then the WinPE RAM drive (X:) as a last resort - that RAM drive is the one
+        // that commonly refuses a WIM mount with error 5, which is why it is tried last rather than first.
+        private static List<string> WimMountRoots()
+        {
+            List<string> roots = new List<string>();
+            string sysRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"X:\";
+            foreach (DriveType want in new DriveType[] { DriveType.Fixed, DriveType.Removable })
+            {
+                List<DriveInfo> cands = new List<DriveInfo>();
+                foreach (DriveInfo di in DriveInfo.GetDrives())
+                {
+                    try
+                    {
+                        if (!di.IsReady) continue;
+                        if (string.Equals(di.Name, sysRoot, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (di.DriveType != want) continue;
+                        if (!string.Equals(di.DriveFormat, "NTFS", StringComparison.OrdinalIgnoreCase)) continue;   // WIM mount needs NTFS
+                        if (di.AvailableFreeSpace < 64L * 1024 * 1024) continue;                                    // room for mount metadata
+                        cands.Add(di);
+                    }
+                    catch (Exception) { }
+                }
+                cands.Sort(delegate(DriveInfo a, DriveInfo b) { return b.AvailableFreeSpace.CompareTo(a.AvailableFreeSpace); });
+                foreach (DriveInfo di in cands) if (!roots.Contains(di.Name)) roots.Add(di.Name);
+            }
+            if (!roots.Contains(sysRoot)) roots.Add(sysRoot);   // last resort: the WinPE RAM drive
+            return roots;
         }
 
         private void StartApplyWim(string path, DiskInfo disk, bool legacy)
