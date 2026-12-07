@@ -32,7 +32,7 @@ jobs:
           "%CSC%" /nologo /target:winexe /optimize+ %ICON% /win32manifest:app.manifest /out:DriveCloner.exe ^
             /r:System.Management.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
             /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.ServiceProcess.dll ^
-            DriveCloner.cs ImageHiveReader.cs HiveHashExtractor.cs PasswordCracker.cs ImagingHelpers.cs
+            *.cs
           if errorlevel 1 (echo Build failed. & exit /b 1)
           echo Built DriveCloner.exe
 
