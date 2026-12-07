@@ -22,52 +22,57 @@ namespace DriveCloner
 {
     internal sealed class MainForm : Form
     {
-        private readonly TabControl tabs = new TabControl();
-        private readonly ComboBox cbSrc = new ComboBox();
-        private readonly ComboBox cbDst = new ComboBox();
-        private readonly ComboBox cbVt = new ComboBox();
+        private readonly PagedTabs tabs = new PagedTabs();   // no tab strip: the left menu (nav) switches pages
+        private readonly NavPanel nav = new NavPanel();
+        private readonly Label lblPage = new Label();          // big title of the current page
+        private readonly NetButton netButton = new NetButton();
+        private readonly HomeView home = new HomeView();
+        private const int NavW = 212, HeadH = 40;              // room the menu and the header take (unscaled px)
+        private readonly ComboBox cbSrc = new FluentCombo();
+        private readonly ComboBox cbDst = new FluentCombo();
+        private readonly ComboBox cbVt = new FluentCombo();
         private readonly Label lblInfo = new Label();
         private readonly CheckBox chkVerify = new CheckBox();
         private readonly CheckBox chkSkipBad = new CheckBox();
         private readonly CheckBox chkGpt = new CheckBox();
         private readonly CheckBox chkSecureBoot = new CheckBox();
-        private readonly Button btnRefresh = new Button();
-        private readonly Button btnClone = new Button();
-        private readonly Button btnTest = new Button();
+        private readonly Button btnRefresh = new FluentButton();
+        private readonly Button btnClone = new FluentButton();
+        private readonly Button btnTest = new FluentButton();
         // "Back up a drive" tab
-        private readonly ComboBox cbBkDrive = new ComboBox();
+        private readonly ComboBox cbBkDrive = new FluentCombo();
         private readonly RadioButton rbBkImg = new RadioButton();
         private readonly RadioButton rbBkWim = new RadioButton();
         private readonly RadioButton rbBkFiles = new RadioButton();
         private readonly Label lblBkKind = new Label();
         private readonly Label lblBkPart = new Label();
-        private readonly ComboBox cbBkPart = new ComboBox();
+        private readonly ComboBox cbBkPart = new FluentCombo();
         private readonly CheckBox chkBkVerify = new CheckBox();
         private readonly CheckBox chkBkSkipBad = new CheckBox();
         private readonly CheckBox chkBkSmall = new CheckBox();
         private readonly TextBox txtBkFile = new TextBox();
-        private readonly Button btnBkBrowse = new Button();
-        private readonly Button btnBkNet = new Button();
-        private readonly Button btnBkStart = new Button();
+        private readonly Button btnBkBrowse = new FluentButton();
+        private readonly Button btnBkNet = new FluentButton();
+        private readonly Button btnBkStart = new FluentButton();
         private string bkSuggested = "";
         // "Restore a backup" tab
         private readonly TextBox txtRsFile = new TextBox();
-        private readonly Button btnRsBrowse = new Button();
-        private readonly Button btnRsNet = new Button();
+        private readonly Button btnRsBrowse = new FluentButton();
+        private readonly Button btnRsNet = new FluentButton();
         private readonly Label lblRsKind = new Label();
         private readonly Label lblRsEdition = new Label();
-        private readonly ComboBox cbRsEdition = new ComboBox();
-        private readonly ComboBox cbRsDrive = new ComboBox();
+        private readonly ComboBox cbRsEdition = new FluentCombo();
+        private readonly ComboBox cbRsDrive = new FluentCombo();
         private readonly CheckBox chkRsOption = new CheckBox();
-        private readonly Button btnRsStart = new Button();
+        private readonly Button btnRsStart = new FluentButton();
         private string rsMode = "";
         // "Boot USB" tab
         private readonly CheckBox chkImagesPart = new CheckBox();
         private readonly NumericUpDown nudIsoGb = new NumericUpDown();
-        private readonly Button btnVtRescue = new Button();
-        private readonly Button btnVtDrivers = new Button();
-        private readonly Button btnVtBuildPe = new Button();
-        private readonly Button btnVtLoadDrivers = new Button();
+        private readonly Button btnVtRescue = new FluentButton();
+        private readonly Button btnVtDrivers = new FluentButton();
+        private readonly Button btnVtBuildPe = new FluentButton();
+        private readonly Button btnVtLoadDrivers = new FluentButton();
         private string editionsFor = "";
         private HashSet<string> knownDisks;
         private List<DiskInfo> allDisks = new List<DiskInfo>();
@@ -76,59 +81,59 @@ namespace DriveCloner
         private readonly System.Windows.Forms.Timer plugTimer = new System.Windows.Forms.Timer();
         private string lastDriveSignature = "";
         private const string Title = "DriveCloner";
-        private readonly Button btnVtRefresh = new Button();
-        private readonly Button btnVtInstall = new Button();
-        private readonly Button btnVtAdd = new Button();
+        private readonly Button btnVtRefresh = new FluentButton();
+        private readonly Button btnVtInstall = new FluentButton();
+        private readonly Button btnVtAdd = new FluentButton();
         private readonly LinkLabel lnkZip = new LinkLabel();
-        private readonly ProgressBar bar = new ProgressBar();
-        private readonly Button btnCancel = new Button();
+        private readonly FluentBar bar = new FluentBar();
+        private readonly Button btnCancel = new FluentButton();
         private readonly Label lblStatus = new Label();
         private readonly CheckBox chkShutdown = new CheckBox();
         private readonly TextBox txtLog = new TextBox();
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
-        private readonly Button btnRsCheck = new Button();
-        private readonly Button btnRsOpen = new Button();
+        private readonly Button btnRsCheck = new FluentButton();
+        private readonly Button btnRsOpen = new FluentButton();
         private string openedChild;
         private string openedMount;
 
         // "Recovery & Accounts" tab controls
-        private readonly ComboBox cbRecTargetDrive = new ComboBox();
-        private readonly Button btnRecRefreshDrives = new Button();
-        private readonly Button btnRecAttachImage = new Button();
-        private readonly Button btnRecAttachVm = new Button();
-        private readonly Button btnRecDetachImage = new Button();
-        private readonly Button btnRecReclaimZeros = new Button();
+        private readonly ComboBox cbRecTargetDrive = new FluentCombo();
+        private readonly Button btnRecRefreshDrives = new FluentButton();
+        private readonly Button btnRecAttachImage = new FluentButton();
+        private readonly Button btnRecAttachVm = new FluentButton();
+        private readonly Button btnRecDetachImage = new FluentButton();
+        private readonly Button btnRecReclaimZeros = new FluentButton();
         private string recAttachedVhd;   // path of a .vhd/.vhdx DriveCloner attached, so Detach can release it
         private readonly Label lblRecUtilmanStatus = new Label();
-        private readonly Button btnRecEnableUtilman = new Button();
-        private readonly Button btnRecRestoreUtilman = new Button();
-        private readonly Button btnRecAuditSam = new Button();
-        private readonly Button btnRecExtractHashes = new Button();
-        private readonly Button btnRecExtractImage = new Button();
-        private readonly ComboBox cbRecLocalUsers = new ComboBox();
+        private readonly Button btnRecEnableUtilman = new FluentButton();
+        private readonly Button btnRecRestoreUtilman = new FluentButton();
+        private readonly Button btnRecAuditSam = new FluentButton();
+        private readonly Button btnRecExtractHashes = new FluentButton();
+        private readonly Button btnRecExtractImage = new FluentButton();
+        private readonly ComboBox cbRecLocalUsers = new FluentCombo();
         private readonly TextBox txtRecNewPass = new TextBox();
-        private readonly Button btnRecResetPass = new Button();
-        private readonly Button btnRecOfflineReset = new Button();
-        private readonly Button btnRecEnableLive = new Button();
-        private readonly Button btnRecDisableLive = new Button();
-        private readonly Button btnRecMakeAdmin = new Button();
-        private readonly Button btnRecRemoveAdmin = new Button();
-        private readonly Button btnRecShowOnLogin = new Button();
-        private readonly Button btnRecHideFromLogin = new Button();
-        private readonly Button btnRecDeleteUser = new Button();
+        private readonly Button btnRecResetPass = new FluentButton();
+        private readonly Button btnRecOfflineReset = new FluentButton();
+        private readonly Button btnRecEnableLive = new FluentButton();
+        private readonly Button btnRecDisableLive = new FluentButton();
+        private readonly Button btnRecMakeAdmin = new FluentButton();
+        private readonly Button btnRecRemoveAdmin = new FluentButton();
+        private readonly Button btnRecShowOnLogin = new FluentButton();
+        private readonly Button btnRecHideFromLogin = new FluentButton();
+        private readonly Button btnRecDeleteUser = new FluentButton();
         private readonly TextBox txtRecNewUser = new TextBox();
         private readonly CheckBox chkRecNewUserAdmin = new CheckBox();
-        private readonly Button btnRecCreateUser = new Button();
-        private readonly Button btnRecRenameUser = new Button();
+        private readonly Button btnRecCreateUser = new FluentButton();
+        private readonly Button btnRecRenameUser = new FluentButton();
 
 
         // "Image from a VM" tab
         private readonly RadioButton rbVmHyperV = new RadioButton();
         private readonly RadioButton rbVmFile = new RadioButton();
-        private readonly ComboBox cbVm = new ComboBox();
-        private readonly Button btnVmRefresh = new Button();
+        private readonly ComboBox cbVm = new FluentCombo();
+        private readonly Button btnVmRefresh = new FluentButton();
         private readonly TextBox txtVmFile = new TextBox();
-        private readonly Button btnVmFileBrowse = new Button();
+        private readonly Button btnVmFileBrowse = new FluentButton();
         private readonly CheckBox chkVmSysprep = new CheckBox();
         private readonly CheckBox chkVmFixApps = new CheckBox();
         private readonly CheckBox chkVmReSysprep = new CheckBox();
@@ -142,9 +147,9 @@ namespace DriveCloner
         private readonly TextBox txtVmCheckpointName = new TextBox();
         private readonly Label lblVmInfo = new Label();
         private readonly TextBox txtVmOut = new TextBox();
-        private readonly Button btnVmOutBrowse = new Button();
+        private readonly Button btnVmOutBrowse = new FluentButton();
         private readonly CheckBox chkVmSmall = new CheckBox();
-        private readonly Button btnVmStart = new Button();
+        private readonly Button btnVmStart = new FluentButton();
         private bool vmsLoaded;
         private string vmOutSuggested = "";
 
@@ -160,11 +165,14 @@ namespace DriveCloner
             Font = new Font("Segoe UI", Ui.Pt(9f));
             StartPosition = FormStartPosition.CenterScreen;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
-            ClientSize = new Size(780, 696);
-            MinimumSize = new Size(796, 636);
+            // The controls below keep their original coordinates (a 780 x 696 window); at the end they are all moved
+            // right / down to make room for the left menu and the header.
+            ClientSize = new Size(780 + NavW, 696 + HeadH);
+            MinimumSize = new Size(796 + NavW, 636 + HeadH);
 
             tabs.SetBounds(12, 12, 756, 320);
             tabs.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            tabs.TabPages.Add(BuildHomeTab());
             tabs.TabPages.Add(BuildBackupTab());
             tabs.TabPages.Add(BuildRestoreTab());
             tabs.TabPages.Add(BuildCloneTab());
@@ -174,6 +182,8 @@ namespace DriveCloner
             tabs.TabPages.Add(BuildRecoveryTab());
             tabs.SelectedIndexChanged += delegate
             {
+                nav.SelectedIndex = tabs.SelectedIndex;
+                lblPage.Text = tabs.SelectedTab == null ? "" : tabs.SelectedTab.Text == "Home" ? "What do you want to do?" : tabs.SelectedTab.Text;
                 if (tabs.SelectedTab != null && tabs.SelectedTab.Text == "Image from a VM" && rbVmHyperV.Checked && !vmsLoaded && job == null)
                     LoadVms(false);
             };
@@ -200,7 +210,7 @@ namespace DriveCloner
             lblStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             lblStatus.Text = "Ready.";
 
-            Button btnRestart = new Button();
+            Button btnRestart = new FluentButton();
             btnRestart.Text = "Restart PC";
             btnRestart.SetBounds(432, 370, 84, 26);
             btnRestart.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -228,12 +238,40 @@ namespace DriveCloner
             txtLog.Multiline = true;
             txtLog.ReadOnly = true;
             txtLog.ScrollBars = ScrollBars.Vertical;
-            txtLog.BackColor = SystemColors.Window;
             txtLog.Font = new Font("Consolas", Ui.Pt(9f));
             txtLog.SetBounds(12, 400, 756, 284);
             txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
 
             Controls.AddRange(new Control[] { tabs, bar, btnCancel, lblStatus, chkShutdown, lnkCopyLog, txtLog });
+            ((FluentButton)btnBkStart).Primary = true; ((FluentButton)btnRsStart).Primary = true;
+
+            // ---- the Windows 11-style shell: left menu, page title, network button ----
+            foreach (Control c in Controls) c.Location = new Point(c.Left + NavW, c.Top + HeadH);
+
+            nav.SetBounds(0, 0, NavW, ClientSize.Height);
+            nav.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
+            nav.Add("home", "Home", Icons.Blue);
+            nav.Add("backup", "Back up a drive", Icons.Green);
+            nav.Add("restore", "Restore a backup", Icons.Orange);
+            nav.Add("clone", "Copy drive to drive", Icons.Purple);
+            nav.Add("vm", "Image from a VM", Icons.Teal);
+            nav.Add("usb", "Boot USB (multi-boot)", Icons.Pink);
+            nav.Add("tools", "Tools", Icons.Slate);
+            nav.Add("user", "Recovery & Accounts", Icons.Red);
+            nav.SelectedChanged += delegate { if (nav.SelectedIndex < tabs.TabPages.Count) tabs.SelectedIndex = nav.SelectedIndex; };
+
+            lblPage.SetBounds(NavW + 12, 8, 440, 34);
+            lblPage.Font = new Font("Segoe UI", Ui.Pt(15f), FontStyle.Bold);
+            lblPage.TextAlign = ContentAlignment.MiddleLeft;
+            lblPage.Text = "What do you want to do?";
+
+            netButton.SetBounds(ClientSize.Width - 12 - 250, 10, 250, 30);
+            netButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            netButton.ConnectWifi = delegate { using (WifiForm f = new WifiForm()) f.ShowDialog(this); NetMonitor.Refresh(); };
+            netButton.LoadDrivers = delegate { LoadDriversIntoPe(); };
+
+            Controls.AddRange(new Control[] { nav, lblPage, netButton });
+            FormClosed += delegate { NetMonitor.Stop(); };
 
             timer.Interval = 400;
             timer.Tick += delegate { OnTick(); };
@@ -273,13 +311,14 @@ namespace DriveCloner
                 AppendLog("This log is also saved to " + LogPath);
                 AppendLog("");
                 RefreshDisks(false);
+                NetMonitor.Start(this);     // live wired / Wi-Fi status for the network button and the Home page
                 AutoLoadDriversIfWinPe();   // in the rescue USB, borrow the booted machine's own drivers automatically
                 CheckBootMenuUpkeep();      // a stale / broken "DriveCloner Rescue" boot-menu entry on this PC?
             };
 
             Ui.Fit(this);
             float zoom = Ui.Factor();
-            if (zoom > 1.01f) MinimumSize = new Size((int)(796 * zoom), (int)(636 * zoom));
+            if (zoom > 1.01f) MinimumSize = new Size((int)((796 + NavW) * zoom), (int)((636 + HeadH) * zoom));
         }
 
         private static string LogPath
@@ -312,6 +351,20 @@ namespace DriveCloner
 
         private static readonly Size PageSize = new Size(748, 292);
 
+        private TabPage BuildHomeTab()
+        {
+            TabPage page = new TabPage("Home");
+            page.Size = PageSize;
+            home.Dock = DockStyle.Fill;
+            home.Navigate += delegate(string title)
+            {
+                foreach (TabPage p in tabs.TabPages) if (p.Text == title) { tabs.SelectedTab = p; break; }
+            };
+            home.OpenNetwork = delegate { netButton.Focus(); netButton.PerformOpen(); };
+            page.Controls.Add(home);
+            return page;
+        }
+
         private TabPage BuildToolsTab()
         {
             TabPage page = new TabPage("Tools");
@@ -322,7 +375,7 @@ namespace DriveCloner
             lc.Text = "Convert a disk image to a compact DYNAMIC .vhdx (so a big/sparse/fixed image can be attached and " +
                       "boots in a VM, and takes only its real size on disk):";
             lc.SetBounds(12, 12, 722, 36);
-            Button btnCvConvert = new Button();
+            Button btnCvConvert = new FluentButton();
             btnCvConvert.Text = "Convert image to dynamic VHDX...";
             btnCvConvert.SetBounds(12, 52, 260, 30);
             btnCvConvert.Click += delegate { ConvertToDynamic(); };
@@ -334,11 +387,11 @@ namespace DriveCloner
             lv.Text = "Verify a backup is intact. \"Create checksum\" writes a .sha256 next to the file; \"Verify\" re-reads the " +
                       "file and checks it against that checksum - run it after a backup, and again before you rely on a restore:";
             lv.SetBounds(12, 116, 722, 36);
-            Button btnVfCreate = new Button();
+            Button btnVfCreate = new FluentButton();
             btnVfCreate.Text = "Create checksum...";
             btnVfCreate.SetBounds(12, 156, 180, 30);
             btnVfCreate.Click += delegate { HashBackup(true); };
-            Button btnVfVerify = new Button();
+            Button btnVfVerify = new FluentButton();
             btnVfVerify.Text = "Verify against checksum...";
             btnVfVerify.SetBounds(200, 156, 220, 30);
             btnVfVerify.Click += delegate { HashBackup(false); };
@@ -350,7 +403,7 @@ namespace DriveCloner
             lu.Text = "Universal Restore: inject drivers into an already-restored/cloned Windows so it boots on DIFFERENT hardware " +
                       "(fixes the \"INACCESSIBLE_BOOT_DEVICE\" blue screen after moving a system to another PC):";
             lu.SetBounds(12, 210, 722, 36);
-            Button btnUniversal = new Button();
+            Button btnUniversal = new FluentButton();
             btnUniversal.Text = "Make Windows bootable on new hardware...";
             btnUniversal.SetBounds(12, 250, 300, 30);
             btnUniversal.Click += delegate { InjectDriversIntoWindows(); };
@@ -364,7 +417,7 @@ namespace DriveCloner
                       "Pick a drive - or an image file (.vhd/.vhdx) - below; each shows what it is NOW (never this PC's own Windows disk):";
             lb.SetBounds(12, 308, 722, 48);
 
-            ComboBox cboBootDisk = new ComboBox();
+            ComboBox cboBootDisk = new FluentCombo();
             cboBootDisk.DropDownStyle = ComboBoxStyle.DropDownList;
             cboBootDisk.SetBounds(12, 360, 620, 24);
             cboBootDisk.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -374,17 +427,17 @@ namespace DriveCloner
                 BootChoice bc = cboBootDisk.SelectedItem as BootChoice;
                 if (bc != null && bc.IsBrowse) AttachImageForBootConvert(cboBootDisk);
             };
-            Button btnBootRefresh = new Button();
+            Button btnBootRefresh = new FluentButton();
             btnBootRefresh.Text = "Refresh";
             btnBootRefresh.SetBounds(640, 359, 94, 26);
             btnBootRefresh.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnBootRefresh.Click += delegate { PopulateBootDiskCombo(cboBootDisk); };
 
-            Button btnToUefi = new Button();
+            Button btnToUefi = new FluentButton();
             btnToUefi.Text = "Convert to UEFI (GPT)...";
             btnToUefi.SetBounds(12, 396, 230, 30);
             btnToUefi.Click += delegate { ConvertToUefi(cboBootDisk); };
-            Button btnToLegacy = new Button();
+            Button btnToLegacy = new FluentButton();
             btnToLegacy.Text = "Set / repair Legacy (MBR) boot...";
             btnToLegacy.SetBounds(252, 396, 260, 30);
             btnToLegacy.Click += delegate { MakeLegacyBoot(cboBootDisk); };
@@ -395,7 +448,7 @@ namespace DriveCloner
             lw.Text = "Turn a captured Windows image (.wim) into a ready-to-boot .vhdx you can run in a VM: it creates a new dynamic VHDX, " +
                       "lays out UEFI/GPT, applies the image and makes it bootable. In Hyper-V, attach it to a new Generation 2 VM.";
             lw.SetBounds(12, 452, 722, 44);
-            Button btnWimToVhdx = new Button();
+            Button btnWimToVhdx = new FluentButton();
             btnWimToVhdx.Text = "Restore WIM to a bootable VHDX (for a VM)...";
             btnWimToVhdx.SetBounds(12, 500, 320, 30);
             btnWimToVhdx.Click += delegate { RestoreWimToVhdx(); };
@@ -409,27 +462,27 @@ namespace DriveCloner
             ld.Text = "Deploying to many PCs: \"Deployment settings\" makes every restored Windows image set itself up (computer name, local admin, " +
                       "domain join, first-boot tasks, the PC model's driver pack). The other buttons keep driver packs, an inventory and job records.";
             ld.SetBounds(12, 556, 722, 36);
-            Button btnDeploy = new Button();
+            Button btnDeploy = new FluentButton();
             btnDeploy.Text = "Deployment settings...";
             btnDeploy.SetBounds(12, 596, 170, 30);
             btnDeploy.Click += delegate { using (ProvisionForm f = new ProvisionForm(Provisioning.Current)) if (f.ShowDialog(this) == DialogResult.OK) AppendLog(Provisioning.Current.Enabled ? "Deployment settings are ON for the next Restore of a .wim." : "Deployment settings are off."); };
-            Button btnPack = new Button();
+            Button btnPack = new FluentButton();
             btnPack.Text = "Save this PC's drivers as a driver pack";
             btnPack.SetBounds(190, 596, 270, 30);
             btnPack.Click += delegate { SaveDriverPack(); };
-            Button btnLibrary = new Button();
+            Button btnLibrary = new FluentButton();
             btnLibrary.Text = "Image library...";
             btnLibrary.SetBounds(468, 596, 130, 30);
             btnLibrary.Click += delegate { OpenImageLibrary(); };
-            Button btnInventory = new Button();
+            Button btnInventory = new FluentButton();
             btnInventory.Text = "Add this PC to an inventory (CSV)...";
             btnInventory.SetBounds(12, 632, 250, 30);
             btnInventory.Click += delegate { ExportInventory(); };
-            Button btnReports = new Button();
+            Button btnReports = new FluentButton();
             btnReports.Text = "Job reports...";
             btnReports.SetBounds(270, 632, 120, 30);
             btnReports.Click += delegate { try { Process.Start("explorer.exe", "\"" + JobReport.Folder + "\""); } catch (Exception ex) { Info(ex.Message); } };
-            Button btnUnlock = new Button();
+            Button btnUnlock = new FluentButton();
             btnUnlock.Text = "Unlock a BitLocker drive...";
             btnUnlock.SetBounds(398, 632, 200, 30);
             btnUnlock.Click += delegate { UnlockBitLocker(); };
@@ -1198,8 +1251,8 @@ namespace DriveCloner
                 lb.HorizontalScrollbar = true;
                 foreach (WimEdition e in editions) lb.Items.Add(e);
                 lb.SelectedIndex = 0;
-                Button ok = new Button(); ok.Text = "OK"; ok.DialogResult = DialogResult.OK; ok.SetBounds(372, 258, 84, 30);
-                Button cancel = new Button(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(464, 258, 84, 30);
+                Button ok = new FluentButton(); ok.Text = "OK"; ok.DialogResult = DialogResult.OK; ok.SetBounds(372, 258, 84, 30);
+                Button cancel = new FluentButton(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(464, 258, 84, 30);
                 lb.DoubleClick += delegate { if (lb.SelectedItem != null) f.DialogResult = DialogResult.OK; };
                 f.AcceptButton = ok; f.CancelButton = cancel;
                 f.Controls.AddRange(new Control[] { l, lb, ok, cancel });
@@ -1342,7 +1395,7 @@ namespace DriveCloner
             btnRecReclaimZeros.Click += delegate { ReclaimZerosInImage(); };
 
             lblRecUtilmanStatus.Text = "Select a Windows partition to inspect Utilman recovery status or audit offline SAM accounts.";
-            lblRecUtilmanStatus.ForeColor = SystemColors.GrayText;
+            lblRecUtilmanStatus.ForeColor = Theme.Sub;
             lblRecUtilmanStatus.SetBounds(12, 60, 722, 18);
             lblRecUtilmanStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
@@ -1386,7 +1439,7 @@ namespace DriveCloner
             // The closed box stays 300px for layout; widen the opened list so full entries are readable.
             cbRecLocalUsers.DropDownWidth = 560;
 
-            Button btnRecLoadLocal = new Button();
+            Button btnRecLoadLocal = new FluentButton();
             btnRecLoadLocal.Text = "Audit & Log Users";
             btnRecLoadLocal.SetBounds(398, 161, 145, 27);
             btnRecLoadLocal.Click += delegate { AuditAndPopulateLocalUsers(); };
@@ -1681,8 +1734,8 @@ namespace DriveCloner
                 lb.HorizontalScrollbar = true;
                 foreach (VmInfo v in vms) lb.Items.Add(v);
                 lb.SelectedIndex = 0;
-                Button ok = new Button(); ok.Text = "Attach"; ok.DialogResult = DialogResult.OK; ok.SetBounds(372, 258, 84, 30);
-                Button cancel = new Button(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(464, 258, 84, 30);
+                Button ok = new FluentButton(); ok.Text = "Attach"; ok.DialogResult = DialogResult.OK; ok.SetBounds(372, 258, 84, 30);
+                Button cancel = new FluentButton(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(464, 258, 84, 30);
                 lb.DoubleClick += delegate { if (lb.SelectedItem != null) f.DialogResult = DialogResult.OK; };
                 f.AcceptButton = ok; f.CancelButton = cancel;
                 f.Controls.AddRange(new Control[] { l, lb, ok, cancel });
@@ -1795,19 +1848,19 @@ namespace DriveCloner
             if (root == null)
             {
                 lblRecUtilmanStatus.Text = "No Windows partition found.";
-                lblRecUtilmanStatus.ForeColor = SystemColors.GrayText;
+                lblRecUtilmanStatus.ForeColor = Theme.Sub;
                 return;
             }
             bool patched = UtilmanRecoveryManager.IsUtilmanPatched(root);
             if (patched)
             {
                 lblRecUtilmanStatus.Text = "Status on " + root + ": Utilman recovery is ENABLED (utilman.exe.bak exists).";
-                lblRecUtilmanStatus.ForeColor = Color.DarkOrange;
+                lblRecUtilmanStatus.ForeColor = Theme.Warn;
             }
             else
             {
                 lblRecUtilmanStatus.Text = "Status on " + root + ": Standard Utilman.exe is intact.";
-                lblRecUtilmanStatus.ForeColor = Color.DarkGreen;
+                lblRecUtilmanStatus.ForeColor = Theme.Ok;
             }
         }
 
@@ -2832,7 +2885,7 @@ namespace DriveCloner
 
             lblBkKind.SetBounds(12, 82, 722, 32);
             lblBkKind.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            lblBkKind.ForeColor = SystemColors.GrayText;
+            lblBkKind.ForeColor = Theme.Sub;
 
             chkBkVerify.Text = "Check the file afterwards (recommended)";
             chkBkVerify.Checked = true;
@@ -2872,7 +2925,7 @@ namespace DriveCloner
             hint.Text = "The place and file name are filled in for you (the IMAGES partition of your boot USB, or the drive with the " +
                         "most free space). Use Browse... to change them.";
             hint.SetBounds(12, 212, 560, 36);
-            hint.ForeColor = SystemColors.GrayText;
+            hint.ForeColor = Theme.Sub;
 
             btnBkStart.Text = "Start backup";
             btnBkStart.SetBounds(584, 216, 150, 30);
@@ -2911,7 +2964,7 @@ namespace DriveCloner
 
             lblRsKind.SetBounds(12, 56, 722, 32);
             lblRsKind.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            lblRsKind.ForeColor = SystemColors.GrayText;
+            lblRsKind.ForeColor = Theme.Sub;
 
             lblRsEdition.Text = "Edition:";
             lblRsEdition.SetBounds(12, 95, 70, 18);
@@ -2933,7 +2986,7 @@ namespace DriveCloner
             Label hint = new Label();
             hint.Text = "Browse... starts in the IMAGES partition of your boot USB, or a Backups folder.";
             hint.SetBounds(12, 208, 270, 44);
-            hint.ForeColor = SystemColors.GrayText;
+            hint.ForeColor = Theme.Sub;
 
             btnRsOpen.Text = "Open to copy files";
             btnRsOpen.SetBounds(290, 216, 150, 30);
@@ -3028,18 +3081,18 @@ namespace DriveCloner
             btnVtDrivers.SetBounds(414, 244, 200, 28);
             btnVtDrivers.Click += delegate { ExportDrivers(); };
 
-            Button btnWifi = new Button();
+            Button btnWifi = new FluentButton();
             btnWifi.Text = "Connect to WiFi...";
             btnWifi.SetBounds(620, 244, 118, 28);
             btnWifi.Click += delegate { using (WifiForm f = new WifiForm()) f.ShowDialog(this); };
 
             // No-USB rescue: start the rescue environment from THIS PC's own boot menu.
-            Button btnBootMenuAdd = new Button();
+            Button btnBootMenuAdd = new FluentButton();
             btnBootMenuAdd.Text = "Add DriveCloner to this PC's boot menu";
             btnBootMenuAdd.SetBounds(12, 187, 290, 24);
             btnBootMenuAdd.Click += delegate { AddToBootMenu(); };
 
-            Button btnBootMenuRemove = new Button();
+            Button btnBootMenuRemove = new FluentButton();
             btnBootMenuRemove.Text = "Remove DriveCloner from boot menu";
             btnBootMenuRemove.SetBounds(310, 187, 262, 24);
             btnBootMenuRemove.Click += delegate { RemoveFromBootMenu(); };
@@ -3832,7 +3885,7 @@ namespace DriveCloner
 
             lblVmInfo.SetBounds(12, 140, 722, 36);
             lblVmInfo.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            lblVmInfo.ForeColor = SystemColors.GrayText;
+            lblVmInfo.ForeColor = Theme.Sub;
 
             Label l2 = new Label();
             l2.Text = "Save to:";
@@ -3857,7 +3910,7 @@ namespace DriveCloner
             chkVmKeepApps.Checked = false;
             chkVmKeepApps.SetBounds(370, 250, 364, 22);
 
-            Button btnVmSysprep = new Button();
+            Button btnVmSysprep = new FluentButton();
             btnVmSysprep.Text = "Sysprep state";
             btnVmSysprep.SetBounds(322, 216, 120, 30);
             btnVmSysprep.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -3869,7 +3922,7 @@ namespace DriveCloner
                 StartOp(delegate(Job j) { InspectImageWork(j, dp, false); });
             };
 
-            Button btnExtractUsers = new Button();
+            Button btnExtractUsers = new FluentButton();
             btnExtractUsers.Text = "Extract Users";
             btnExtractUsers.SetBounds(448, 216, 130, 30);
             btnExtractUsers.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -4849,6 +4902,7 @@ namespace DriveCloner
             Reselect(cbDst, dst);
             Reselect(cbVt, vt);
             allDisks = disks;
+            home.SetDisks(disks);
             FillBackupDrives(bk);
             FillRestoreDrives(rs);
             RefreshRecoveryDrives();
@@ -4885,7 +4939,7 @@ namespace DriveCloner
         {
             DiskInfo s = cbSrc.SelectedItem as DiskInfo;
             DiskInfo d = cbDst.SelectedItem as DiskInfo;
-            lblInfo.ForeColor = SystemColors.ControlText;
+            lblInfo.ForeColor = Theme.Text;
             if (s == null || d == null)
             {
                 lblInfo.Text = "Pick the drive to copy from and the drive to copy to.";
@@ -4893,13 +4947,13 @@ namespace DriveCloner
             }
             if (s.Number == d.Number)
             {
-                lblInfo.ForeColor = Color.Firebrick;
+                lblInfo.ForeColor = Theme.Bad;
                 lblInfo.Text = "Source and destination are the same drive - pick two different drives.";
                 return;
             }
             if (d.Size < s.Size)
             {
-                lblInfo.ForeColor = Color.Firebrick;
+                lblInfo.ForeColor = Theme.Bad;
                 lblInfo.Text = "The destination (" + Util.Size(d.Size) + ") is smaller than the source (" + Util.Size(s.Size) +
                                "). A whole-drive copy needs a destination at least as big as the source.";
                 return;

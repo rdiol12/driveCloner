@@ -39,7 +39,7 @@ namespace DriveCloner
             Label head = new Label();
             head.Text = heading;
             head.Font = new Font(Font, FontStyle.Bold);
-            head.ForeColor = Color.Firebrick;
+            head.ForeColor = Theme.Bad;
             head.SetBounds(14, 12, 532, 22);
 
             Label body = new Label();
@@ -54,13 +54,13 @@ namespace DriveCloner
             box.SetBounds(168, 219, 140, 23);
             box.TextChanged += delegate { ok.Enabled = box.Text.Trim() == "ERASE"; };
 
-            ok = new Button();
+            ok = new FluentButton();
             ok.Text = "Erase and continue";
             ok.Enabled = false;
             ok.DialogResult = DialogResult.OK;
             ok.SetBounds(300, 258, 150, 30);
 
-            Button cancel = new Button();
+            Button cancel = new FluentButton();
             cancel.Text = "Cancel";
             cancel.DialogResult = DialogResult.Cancel;
             cancel.SetBounds(458, 258, 88, 30);
@@ -151,11 +151,11 @@ namespace DriveCloner
     // Dialog for choosing an account and a new (or blank) password for an offline SAM reset.
     internal sealed class ResetPasswordForm : Form
     {
-        private readonly ComboBox cbUser = new ComboBox();
+        private readonly ComboBox cbUser = new FluentCombo();
         private readonly TextBox txtPw = new TextBox();
         private readonly CheckBox chkBlank = new CheckBox();
         private readonly TextBox txtConfirm = new TextBox();
-        private readonly Button ok = new Button();
+        private readonly Button ok = new FluentButton();
         private readonly List<SamAccount> users;
 
         public enum AccountAction { Password, Enable, Disable, Promote }
@@ -187,14 +187,14 @@ namespace DriveCloner
             Label warn = new Label();
             warn.Text = "This overwrites the account's stored password on the OFFLINE Windows install. The SAM hive is backed " +
                         "up first (SAM.<time>.bak). Only for drives / PCs you administer.";
-            warn.SetBounds(14, 124, 442, 50); warn.ForeColor = Color.Firebrick;
+            warn.SetBounds(14, 124, 442, 50); warn.ForeColor = Theme.Bad;
 
             Label l3 = new Label(); l3.Text = "Type RESET to confirm:"; l3.SetBounds(14, 186, 150, 20);
             txtConfirm.SetBounds(172, 183, 120, 23);
             txtConfirm.TextChanged += delegate { ok.Enabled = txtConfirm.Text.Trim() == "RESET" && cbUser.SelectedIndex >= 0; };
 
             ok.Text = "Reset password"; ok.Enabled = false; ok.DialogResult = DialogResult.OK; ok.SetBounds(248, 218, 140, 30);
-            Button cancel = new Button(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(396, 218, 60, 30);
+            Button cancel = new FluentButton(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(396, 218, 60, 30);
             ok.Click += delegate
             {
                 Action = AccountAction.Password;
@@ -202,12 +202,12 @@ namespace DriveCloner
                 NewPassword = chkBlank.Checked ? null : txtPw.Text;
             };
 
-            Button btnEnable = new Button(); btnEnable.Text = "Enable"; btnEnable.DialogResult = DialogResult.OK; btnEnable.SetBounds(14, 218, 96, 30);
+            Button btnEnable = new FluentButton(); btnEnable.Text = "Enable"; btnEnable.DialogResult = DialogResult.OK; btnEnable.SetBounds(14, 218, 96, 30);
             btnEnable.Click += delegate { Action = AccountAction.Enable; Rid = this.users[cbUser.SelectedIndex].Rid; };
-            Button btnDisable = new Button(); btnDisable.Text = "Disable"; btnDisable.DialogResult = DialogResult.OK; btnDisable.SetBounds(116, 218, 96, 30);
+            Button btnDisable = new FluentButton(); btnDisable.Text = "Disable"; btnDisable.DialogResult = DialogResult.OK; btnDisable.SetBounds(116, 218, 96, 30);
             btnDisable.Click += delegate { Action = AccountAction.Disable; Rid = this.users[cbUser.SelectedIndex].Rid; };
 
-            Button btnPromote = new Button(); btnPromote.Text = "Promote (chntpw)"; btnPromote.DialogResult = DialogResult.OK; btnPromote.SetBounds(300, 183, 156, 27);
+            Button btnPromote = new FluentButton(); btnPromote.Text = "Promote (chntpw)"; btnPromote.DialogResult = DialogResult.OK; btnPromote.SetBounds(300, 183, 156, 27);
             btnPromote.Click += delegate { Action = AccountAction.Promote; Rid = this.users[cbUser.SelectedIndex].Rid; };
 
             Controls.AddRange(new Control[] { l1, cbUser, chkBlank, l2, txtPw, warn, l3, txtConfirm, btnEnable, btnDisable, btnPromote, ok, cancel });
@@ -245,7 +245,7 @@ namespace DriveCloner
             Label note = new Label();
             note.Text = "The answer file only takes effect on a GENERALIZED (sysprepped) image. Passwords are kept in memory only, are written " +
                         "into the restored Windows for setup to use, and the first-boot script deletes that file afterwards.";
-            note.ForeColor = SystemColors.GrayText; note.SetBounds(14, 34, 612, 34);
+            note.ForeColor = Theme.Sub; note.SetBounds(14, 34, 612, 34);
 
             int y = 76;
             L("Computer name:", 14, y, 110); txtName.Text = o.NamePattern; txtName.SetBounds(130, y, 170, 23);
@@ -273,7 +273,7 @@ namespace DriveCloner
             L("Password:", 310, y, 60); txtDomPw.Text = o.DomainPassword; txtDomPw.UseSystemPasswordChar = true; txtDomPw.SetBounds(376, y, 250, 23);
             y += 34;
             L("Provisioning pkg:", 14, y, 110); txtPpkg.Text = o.PpkgPath; txtPpkg.SetBounds(130, y, 410, 23);
-            Button bp = new Button(); bp.Text = "Browse..."; bp.SetBounds(546, y - 1, 80, 25);
+            Button bp = new FluentButton(); bp.Text = "Browse..."; bp.SetBounds(546, y - 1, 80, 25);
             bp.Click += delegate
             {
                 using (OpenFileDialog d = Dlg.Open())
@@ -284,7 +284,7 @@ namespace DriveCloner
             };
             y += 30;
             L("Post-image tasks:", 14, y, 110); txtScripts.Text = o.ScriptsFolder; txtScripts.SetBounds(130, y, 410, 23);
-            Button bs = new Button(); bs.Text = "Browse..."; bs.SetBounds(546, y - 1, 80, 25);
+            Button bs = new FluentButton(); bs.Text = "Browse..."; bs.SetBounds(546, y - 1, 80, 25);
             bs.Click += delegate
             {
                 using (FolderBrowserDialog d = new FolderBrowserDialog())
@@ -297,13 +297,13 @@ namespace DriveCloner
             Label sn = new Label();
             sn.Text = "Every .cmd / .bat / .ps1 in that folder runs once at the end of Windows setup (as SYSTEM, no user signed in). " +
                       "Note: Windows does not run this first-boot script on installs activated with an OEM product key.";
-            sn.ForeColor = SystemColors.GrayText; sn.SetBounds(130, y, 496, 34);
+            sn.ForeColor = Theme.Sub; sn.SetBounds(130, y, 496, 34);
             y += 40;
             chkDrivers.Text = "Inject the driver pack that matches THIS PC's model  (DriverPacks\\<Manufacturer>\\<Model>)";
             chkDrivers.Checked = o.DriverPack; chkDrivers.SetBounds(14, y, 612, 22);
 
-            Button ok = new Button(); ok.Text = "OK"; ok.SetBounds(446, 478, 86, 30);
-            Button cancel = new Button(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(540, 478, 86, 30);
+            Button ok = new FluentButton(); ok.Text = "OK"; ok.SetBounds(446, 478, 86, 30);
+            Button cancel = new FluentButton(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(540, 478, 86, 30);
             ok.Click += delegate
             {
                 if (txtDomain.Text.Trim().Length > 0 && (txtDomUser.Text.Trim().Length == 0 || txtDomPw.Text.Length == 0))
@@ -339,7 +339,7 @@ namespace DriveCloner
     // Asks for a locked drive and its 48-digit BitLocker recovery key.
     internal sealed class BitLockerForm : Form
     {
-        private readonly ComboBox cb = new ComboBox();
+        private readonly ComboBox cb = new FluentCombo();
         private readonly TextBox key = new TextBox();
         public char Letter;
         public string Key;
@@ -364,9 +364,9 @@ namespace DriveCloner
             Label hint = new Label();
             hint.Text = "The 48-digit key (8 groups of 6 digits). For a Microsoft account: account.microsoft.com/devices/recoverykey; " +
                         "for a school / work PC ask whoever manages Entra ID / Active Directory. The key is not logged or saved.";
-            hint.ForeColor = SystemColors.GrayText; hint.SetBounds(130, 78, 376, 48);
-            Button ok = new Button(); ok.Text = "Unlock"; ok.SetBounds(326, 130, 86, 30);
-            Button cancel = new Button(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(420, 130, 86, 30);
+            hint.ForeColor = Theme.Sub; hint.SetBounds(130, 78, 376, 48);
+            Button ok = new FluentButton(); ok.Text = "Unlock"; ok.SetBounds(326, 130, 86, 30);
+            Button cancel = new FluentButton(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(420, 130, 86, 30);
             ok.Click += delegate
             {
                 string t = cb.Text.Trim();
@@ -403,17 +403,17 @@ namespace DriveCloner
 
             Label l = new Label(); l.Text = "Folder:"; l.SetBounds(12, 15, 50, 18);
             txtFolder.Text = startFolder ?? ""; txtFolder.SetBounds(66, 12, 560, 23);
-            Button browse = new Button(); browse.Text = "Browse..."; browse.SetBounds(632, 11, 84, 25);
-            Button scan = new Button(); scan.Text = "Scan"; scan.SetBounds(722, 11, 86, 25);
+            Button browse = new FluentButton(); browse.Text = "Browse..."; browse.SetBounds(632, 11, 84, 25);
+            Button scan = new FluentButton(); scan.Text = "Scan"; scan.SetBounds(722, 11, 86, 25);
             list.View = View.Details; list.FullRowSelect = true; list.HideSelection = false; list.MultiSelect = false;
             list.Columns.Add("File", 190); list.Columns.Add("#", 30); list.Columns.Add("Image name", 250);
             list.Columns.Add("Needs", 80); list.Columns.Add("File size", 80); list.Columns.Add("Saved", 120);
             list.SetBounds(12, 44, 796, 270);
             Label ln = new Label(); ln.Text = "Note for the selected image file:"; ln.SetBounds(12, 322, 400, 18);
             txtNote.Multiline = true; txtNote.ScrollBars = ScrollBars.Vertical; txtNote.SetBounds(12, 342, 796, 76);
-            Button save = new Button(); save.Text = "Save note"; save.SetBounds(12, 428, 110, 30);
-            Button use = new Button(); use.Text = "Use this image for Restore"; use.SetBounds(520, 428, 196, 30);
-            Button close = new Button(); close.Text = "Close"; close.DialogResult = DialogResult.Cancel; close.SetBounds(722, 428, 86, 30);
+            Button save = new FluentButton(); save.Text = "Save note"; save.SetBounds(12, 428, 110, 30);
+            Button use = new FluentButton(); use.Text = "Use this image for Restore"; use.SetBounds(520, 428, 196, 30);
+            Button close = new FluentButton(); close.Text = "Close"; close.DialogResult = DialogResult.Cancel; close.SetBounds(722, 428, 86, 30);
 
             browse.Click += delegate
             {
@@ -474,7 +474,7 @@ namespace DriveCloner
                     {
                         ListViewItem bad = new ListViewItem(new string[] { fi.Name, "", "(could not be read - damaged?)", "", Util.Size(fi.Length),
                                                                            fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) });
-                        bad.Tag = f; bad.ForeColor = Color.Firebrick; list.Items.Add(bad);
+                        bad.Tag = f; bad.ForeColor = Theme.Bad; list.Items.Add(bad);
                         continue;
                     }
                     foreach (WimEdition e in eds)

@@ -243,9 +243,9 @@ namespace DriveCloner
 
     internal sealed class NetworkShareForm : Form
     {
-        private readonly ComboBox cbUnc = new ComboBox();     // type a share, or pick a saved one
+        private readonly ComboBox cbUnc = new FluentCombo();     // type a share, or pick a saved one
         private readonly CheckBox chkRemember = new CheckBox();
-        private readonly Button btnForget = new Button();
+        private readonly Button btnForget = new FluentButton();
         private readonly TextBox txtUser = new TextBox();
         private readonly TextBox txtPass = new TextBox();
         private readonly TextBox txtFile = new TextBox();
@@ -288,16 +288,16 @@ namespace DriveCloner
             txtFile.SetBounds(80, 121, 386, 23); txtFile.Text = string.IsNullOrEmpty(suggestedFile) ? "pc-backup.wim" : suggestedFile;
             l4.Visible = !forRestore; txtFile.Visible = !forRestore;   // restore browses for the file instead
 
-            Button btnTest = new Button(); btnTest.Text = "Test connection"; btnTest.SetBounds(14, 158, 140, 28);
+            Button btnTest = new FluentButton(); btnTest.Text = "Test connection"; btnTest.SetBounds(14, 158, 140, 28);
             btnTest.Click += delegate { Test(); };
 
-            status.SetBounds(14, 194, 452, 40); status.ForeColor = SystemColors.GrayText;
+            status.SetBounds(14, 194, 452, 40); status.ForeColor = Theme.Sub;
             status.Text = forRestore
                 ? "Enter the share and credentials, then Test. Next you'll pick the backup file on it. Tip: use the IP address."
                 : "Enter the share and credentials, then Test. Tip: use the IP address; use WIM for the backup.";
 
-            Button ok = new Button(); ok.Text = forRestore ? "Connect && pick file" : "Use this share"; ok.SetBounds(238, 240, 140, 30); ok.DialogResult = DialogResult.OK;
-            Button cancel = new Button(); cancel.Text = "Cancel"; cancel.SetBounds(386, 240, 80, 30); cancel.DialogResult = DialogResult.Cancel;
+            Button ok = new FluentButton(); ok.Text = forRestore ? "Connect && pick file" : "Use this share"; ok.SetBounds(238, 240, 140, 30); ok.DialogResult = DialogResult.OK;
+            Button cancel = new FluentButton(); cancel.Text = "Cancel"; cancel.SetBounds(386, 240, 80, 30); cancel.DialogResult = DialogResult.Cancel;
             ok.Click += delegate { if (!Commit()) { DialogResult = DialogResult.None; } };
             cancel.Click += delegate { Unmap(); };
 
@@ -308,6 +308,7 @@ namespace DriveCloner
             // Offer the saved shares, most recent first, and pre-fill the latest one.
             LoadSaved();
             if (cbUnc.Items.Count > 0) cbUnc.SelectedIndex = 0;
+            Theme.Apply(this);
         }
 
         private void LoadSaved()
@@ -324,7 +325,7 @@ namespace DriveCloner
             txtUser.Text = s.User;
             txtPass.Text = s.Password;
             chkRemember.Checked = s.Password.Length > 0;
-            status.ForeColor = SystemColors.GrayText;
+            status.ForeColor = Theme.Sub;
             status.Text = "Saved share: " + s.Describe() + "." + (s.Password.Length == 0 ? " Enter the password if it needs one." : "");
         }
 
@@ -335,7 +336,7 @@ namespace DriveCloner
             SavedShares.Forget(s);
             LoadSaved();
             cbUnc.Text = "\\\\"; txtUser.Text = ""; txtPass.Text = ""; chkRemember.Checked = false; btnForget.Enabled = false;
-            status.ForeColor = SystemColors.GrayText;
+            status.ForeColor = Theme.Sub;
             status.Text = "Forgot " + s.Unc + ".";
         }
 
@@ -416,12 +417,12 @@ namespace DriveCloner
                 string L = Map();
                 long free = -1;
                 try { free = new DriveInfo(L + ":\\").AvailableFreeSpace; } catch (Exception) { }
-                status.ForeColor = Color.DarkGreen;
+                status.ForeColor = Theme.Ok;
                 status.Text = "Connected OK (mapped " + L + ":)." + (free >= 0 ? " Free space there: " + Util.Size(free) + "." : "");
             }
             catch (Exception ex)
             {
-                status.ForeColor = Color.Firebrick;
+                status.ForeColor = Theme.Bad;
                 status.Text = "Could not connect: " + ex.Message.Split('\r', '\n')[0];
             }
         }
@@ -435,7 +436,7 @@ namespace DriveCloner
                 if (!forRestore)
                 {
                     string file = txtFile.Text.Trim();
-                    if (string.IsNullOrEmpty(file)) { status.ForeColor = Color.Firebrick; status.Text = "Enter a file name."; return false; }
+                    if (string.IsNullOrEmpty(file)) { status.ForeColor = Theme.Bad; status.Text = "Enter a file name."; return false; }
                     ResultPath = mappedLetter + ":\\" + file;
                 }
                 SaveShare();
@@ -443,7 +444,7 @@ namespace DriveCloner
             }
             catch (Exception ex)
             {
-                status.ForeColor = Color.Firebrick;
+                status.ForeColor = Theme.Bad;
                 status.Text = "Could not connect: " + ex.Message.Split('\r', '\n')[0];
                 return false;
             }
@@ -1255,11 +1256,11 @@ namespace DriveCloner
 
     internal sealed class WifiForm : Form
     {
-        private readonly ComboBox cbo = new ComboBox();
+        private readonly ComboBox cbo = new FluentCombo();
         private readonly TextBox txtPw = new TextBox();
         private readonly Label status = new Label();
-        private readonly Button connect = new Button();
-        private readonly Button rescan = new Button();
+        private readonly Button connect = new FluentButton();
+        private readonly Button rescan = new FluentButton();
 
         public WifiForm()
         {
@@ -1276,12 +1277,13 @@ namespace DriveCloner
             txtPw.SetBounds(86, 49, 350, 23); txtPw.UseSystemPasswordChar = true;
             CheckBox show = new CheckBox(); show.Text = "Show password"; show.SetBounds(86, 78, 140, 20);
             show.CheckedChanged += delegate { txtPw.UseSystemPasswordChar = !show.Checked; };
-            status.SetBounds(12, 104, 424, 88); status.ForeColor = SystemColors.GrayText;   // room for multi-part errors
+            status.SetBounds(12, 104, 424, 88); status.ForeColor = Theme.Sub;   // room for multi-part errors
             connect.Text = "Connect"; connect.SetBounds(266, 200, 84, 30); connect.Click += delegate { StartConnect(); };
-            Button close = new Button(); close.Text = "Close"; close.DialogResult = DialogResult.Cancel; close.SetBounds(356, 200, 80, 30);
+            Button close = new FluentButton(); close.Text = "Close"; close.DialogResult = DialogResult.Cancel; close.SetBounds(356, 200, 80, 30);
             CancelButton = close;
             Controls.AddRange(new Control[] { l1, cbo, rescan, l2, txtPw, show, status, connect, close });
             Shown += delegate { StartScan(); };
+            Theme.Apply(this);
         }
 
         private void Busy(bool b) { connect.Enabled = !b; rescan.Enabled = !b; }
@@ -1289,7 +1291,7 @@ namespace DriveCloner
         private void StartScan()
         {
             Busy(true);
-            status.ForeColor = SystemColors.GrayText; status.Text = "Scanning for networks...";
+            status.ForeColor = Theme.Sub; status.Text = "Scanning for networks...";
             System.Threading.Thread t = new System.Threading.Thread(delegate()
             {
                 string err = null; List<string> nets = null;
@@ -1304,8 +1306,8 @@ namespace DriveCloner
                             cbo.Items.Clear();
                             foreach (string s in nets) cbo.Items.Add(s);
                             if (cbo.Items.Count > 0) cbo.SelectedIndex = 0;
-                            if (nets.Count == 0) { status.ForeColor = Color.Firebrick; status.Text = err; }
-                            else { status.ForeColor = SystemColors.GrayText; status.Text = nets.Count + " network(s) found. Pick one, type the password, Connect."; }
+                            if (nets.Count == 0) { status.ForeColor = Theme.Bad; status.Text = err; }
+                            else { status.ForeColor = Theme.Sub; status.Text = nets.Count + " network(s) found. Pick one, type the password, Connect."; }
                         }
                         finally { Busy(false); }
                     });
@@ -1318,10 +1320,10 @@ namespace DriveCloner
         private void StartConnect()
         {
             string ssid = cbo.Text.Trim();
-            if (ssid.Length == 0) { status.ForeColor = Color.Firebrick; status.Text = "Pick or type a network name first."; return; }
+            if (ssid.Length == 0) { status.ForeColor = Theme.Bad; status.Text = "Pick or type a network name first."; return; }
             string pw = txtPw.Text;
             Busy(true);
-            status.ForeColor = SystemColors.GrayText; status.Text = "Connecting to \"" + ssid + "\"...";
+            status.ForeColor = Theme.Sub; status.Text = "Connecting to \"" + ssid + "\"...";
             System.Threading.Thread t = new System.Threading.Thread(delegate()
             {
                 string err = null; bool ok = false;
@@ -1333,8 +1335,8 @@ namespace DriveCloner
                     {
                         try
                         {
-                            if (ok) { status.ForeColor = Color.Green; status.Text = "Connected to \"" + ssid + "\". You can close this and use the network."; }
-                            else { status.ForeColor = Color.Firebrick; status.Text = string.IsNullOrEmpty(err) ? "Could not connect." : err; }
+                            if (ok) { status.ForeColor = Theme.Ok; status.Text = "Connected to \"" + ssid + "\". You can close this and use the network."; }
+                            else { status.ForeColor = Theme.Bad; status.Text = string.IsNullOrEmpty(err) ? "Could not connect." : err; }
                         }
                         finally { Busy(false); }
                     });
