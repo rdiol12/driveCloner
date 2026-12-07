@@ -20,9 +20,232 @@ using Microsoft.Win32.SafeHandles;
 
 namespace DriveCloner
 {
+    // Recently used SMB shares (path + user, and optionally a password), so the Network (SMB) dialog can offer them again.
+    // Kept in two places:
+    //  - this PC's app folder (%LOCALAPPDATA%\DriveCloner\saved-shares.txt). Only here is a password ever stored, and only
+    //    encrypted with Windows DPAPI for the current user - it can't be read on another PC or by another account.
+    //  - the boot USB (the drive holding DriveClonerPE.iso, or labelled Ventoy), as DriveCloner-shares.txt. Paths and user
+    //    names only, never a password. WinPE runs from a RAM drive that is wiped on every boot, so this is what lets the
+    //    rescue USB remember shares between boots (and carries shares used on a normal PC over to the rescue USB).
+    internal sealed class SavedShare
+    {
+        public string Unc = "";
+        public string User = "";
+        public string Password = "";   // plain text in memory only; empty when none is saved (or it could not be decrypted)
+        public DateTime LastUsed = DateTime.MinValue;
+
+        public override string ToString() { return Unc; }   // what the share combo box shows and edits
+
+        public string Describe()
+        {
+            string who = string.IsNullOrEmpty(User) ? "no user name" : User;
+            return who + (Password.Length > 0 ? ", password saved" : "") +
+                   (LastUsed > DateTime.MinValue ? ", last used " + LastUsed.ToString("d MMM yyyy", CultureInfo.InvariantCulture) : "");
+        }
+    }
+
+    internal static class SavedShares
+    {
+        private const int MaxShares = 10;
+        private const string LocalName = "saved-shares.txt";
+        private const string UsbName = "DriveCloner-shares.txt";
+        private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("DriveCloner.SavedShares.v1");
+
+        // Passwords can be remembered only on a normal Windows: in WinPE the DPAPI keys live on the RAM drive and are
+        // gone after a reboot, so a saved password could never be read back.
+        public static bool CanRememberPasswords { get { return !WinPeBuilder.IsWinPe(); } }
+
+        private static string LocalFile
+        {
+            get { try { return Path.Combine(Ventoy.AppDir, LocalName); } catch (Exception) { return Path.Combine(Path.GetTempPath(), LocalName); } }
+        }
+
+        // The boot USB's data partition, or null. Same test the WiFi report uses.
+        private static string BootUsbRoot()
+        {
+            foreach (DriveInfo di in DriveInfo.GetDrives())
+            {
+                try
+                {
+                    if (!di.IsReady || di.DriveType == DriveType.CDRom || di.DriveType == DriveType.Network) continue;
+                    if (string.Equals(di.Name, Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase)) continue;
+                    if (File.Exists(Path.Combine(di.Name, "DriveClonerPE.iso")) ||
+                        string.Equals(di.VolumeLabel, "Ventoy", StringComparison.OrdinalIgnoreCase))
+                        return di.Name;
+                }
+                catch (Exception) { }
+            }
+            return null;
+        }
+
+        private static string Key(SavedShare s) { return (s.Unc.TrimEnd('\\') + "|" + s.User).ToLowerInvariant(); }
+
+        // Most recently used first. Never throws.
+        public static List<SavedShare> Load()
+        {
+            Dictionary<string, SavedShare> all = new Dictionary<string, SavedShare>();
+            ReadInto(all, LocalFile, true);
+            string usb = BootUsbRoot();
+            if (usb != null) ReadInto(all, Path.Combine(usb, UsbName), false);
+            if (all.Count == 0) MigrateLastShare(all);
+            List<SavedShare> list = new List<SavedShare>(all.Values);
+            list.Sort(delegate(SavedShare a, SavedShare b) { return b.LastUsed.CompareTo(a.LastUsed); });
+            if (list.Count > MaxShares) list.RemoveRange(MaxShares, list.Count - MaxShares);
+            return list;
+        }
+
+        // Line format (UTF-8, tab-separated): unc, user, last-used (UTC ticks), DPAPI-protected password in base64 (or empty).
+        private static void ReadInto(Dictionary<string, SavedShare> all, string file, bool trustPasswords)
+        {
+            try
+            {
+                if (!File.Exists(file)) return;
+                foreach (string line in File.ReadAllLines(file, Encoding.UTF8))
+                {
+                    if (line.Length == 0 || line[0] == '#') continue;
+                    string[] f = line.Split('\t');
+                    if (f.Length < 1 || !f[0].StartsWith("\\\\")) continue;
+                    SavedShare s = new SavedShare();
+                    s.Unc = f[0].Trim();
+                    s.User = f.Length > 1 ? f[1].Trim() : "";
+                    long ticks;
+                    if (f.Length > 2 && long.TryParse(f[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out ticks) &&
+                        ticks > 0 && ticks <= DateTime.MaxValue.Ticks)
+                        s.LastUsed = new DateTime(ticks, DateTimeKind.Utc).ToLocalTime();
+                    if (trustPasswords && f.Length > 3 && f[3].Length > 0) s.Password = Unprotect(f[3]);
+                    SavedShare have;
+                    if (all.TryGetValue(Key(s), out have))
+                    {
+                        if (s.LastUsed > have.LastUsed) have.LastUsed = s.LastUsed;
+                        if (have.Password.Length == 0) have.Password = s.Password;
+                    }
+                    else all[Key(s)] = s;
+                }
+            }
+            catch (Exception) { }
+        }
+
+        // Older versions remembered only the last share + user in the registry.
+        private static void MigrateLastShare(Dictionary<string, SavedShare> all)
+        {
+            try
+            {
+                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Software\\DriveCloner"))
+                {
+                    if (k == null) return;
+                    string unc = k.GetValue("LastShare") as string;
+                    if (string.IsNullOrEmpty(unc) || !unc.StartsWith("\\\\") || unc.Length < 5) return;
+                    SavedShare s = new SavedShare();
+                    s.Unc = unc; s.User = (k.GetValue("LastUser") as string) ?? "";
+                    all[Key(s)] = s;
+                }
+            }
+            catch (Exception) { }
+        }
+
+        // Records a share that just connected. password = null keeps nothing (and forgets one saved before).
+        public static void Remember(string unc, string user, string password)
+        {
+            SavedShare s = new SavedShare();
+            s.Unc = (unc ?? "").Trim(); s.User = (user ?? "").Trim(); s.LastUsed = DateTime.Now;
+            s.Password = (password != null && CanRememberPasswords) ? password : "";
+            if (!s.Unc.StartsWith("\\\\")) return;
+            List<SavedShare> list = Load();
+            list.RemoveAll(delegate(SavedShare x) { return Key(x) == Key(s); });
+            list.Insert(0, s);
+            Save(list);
+        }
+
+        public static void Forget(SavedShare s)
+        {
+            List<SavedShare> list = Load();
+            list.RemoveAll(delegate(SavedShare x) { return Key(x) == Key(s); });
+            Save(list);
+            // The boot USB copy is merged back in by Load(), so rewrite it too - also when it is now empty.
+        }
+
+        private static void Save(List<SavedShare> list)
+        {
+            if (list.Count > MaxShares) list.RemoveRange(MaxShares, list.Count - MaxShares);
+            StringBuilder local = new StringBuilder("# DriveCloner saved network shares. Passwords are encrypted for this Windows account only.\r\n");
+            StringBuilder usb = new StringBuilder("# DriveCloner saved network shares (no passwords are ever stored here).\r\n");
+            foreach (SavedShare s in list)
+            {
+                string head = s.Unc.Replace("\t", " ") + "\t" + s.User.Replace("\t", " ") + "\t" +
+                              s.LastUsed.ToUniversalTime().Ticks.ToString(CultureInfo.InvariantCulture);
+                local.Append(head).Append('\t').Append(s.Password.Length > 0 ? Protect(s.Password) : "").Append("\r\n");
+                usb.Append(head).Append("\r\n");
+            }
+            try { File.WriteAllText(LocalFile, local.ToString(), Encoding.UTF8); } catch (Exception) { }
+            string root = BootUsbRoot();
+            if (root != null) try { File.WriteAllText(Path.Combine(root, UsbName), usb.ToString(), Encoding.UTF8); } catch (Exception) { }
+        }
+
+        // ---- DPAPI (CryptProtectData), current-user scope. P/Invoke so no extra assembly reference is needed. ----
+        [StructLayout(LayoutKind.Sequential)]
+        private struct DataBlob { public int cbData; public IntPtr pbData; }
+
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CryptProtectData(ref DataBlob dataIn, string description, ref DataBlob entropy,
+            IntPtr reserved, IntPtr prompt, int flags, ref DataBlob dataOut);
+
+        [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool CryptUnprotectData(ref DataBlob dataIn, IntPtr description, ref DataBlob entropy,
+            IntPtr reserved, IntPtr prompt, int flags, ref DataBlob dataOut);
+
+        [DllImport("kernel32.dll")]
+        private static extern IntPtr LocalFree(IntPtr mem);
+
+        private const int CRYPTPROTECT_UI_FORBIDDEN = 0x1;
+
+        private static DataBlob Blob(byte[] b)
+        {
+            DataBlob d = new DataBlob();
+            d.cbData = b.Length;
+            d.pbData = Marshal.AllocHGlobal(Math.Max(1, b.Length));
+            Marshal.Copy(b, 0, d.pbData, b.Length);
+            return d;
+        }
+
+        private static byte[] Crypt(byte[] input, bool protect)
+        {
+            DataBlob inB = Blob(input), ent = Blob(Entropy), outB = new DataBlob();
+            try
+            {
+                bool ok = protect
+                    ? CryptProtectData(ref inB, "DriveCloner share", ref ent, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, ref outB)
+                    : CryptUnprotectData(ref inB, IntPtr.Zero, ref ent, IntPtr.Zero, IntPtr.Zero, CRYPTPROTECT_UI_FORBIDDEN, ref outB);
+                if (!ok || outB.pbData == IntPtr.Zero) return null;
+                byte[] r = new byte[outB.cbData];
+                Marshal.Copy(outB.pbData, r, 0, outB.cbData);
+                return r;
+            }
+            finally
+            {
+                Marshal.FreeHGlobal(inB.pbData); Marshal.FreeHGlobal(ent.pbData);
+                if (outB.pbData != IntPtr.Zero) LocalFree(outB.pbData);
+            }
+        }
+
+        private static string Protect(string password)
+        {
+            try { byte[] r = Crypt(Encoding.UTF8.GetBytes(password), true); return r == null ? "" : Convert.ToBase64String(r); }
+            catch (Exception) { return ""; }
+        }
+
+        // "" when it can't be decrypted (another PC or account, or WinPE) - the user just types it again.
+        private static string Unprotect(string b64)
+        {
+            try { byte[] r = Crypt(Convert.FromBase64String(b64), false); return r == null ? "" : Encoding.UTF8.GetString(r); }
+            catch (Exception) { return ""; }
+        }
+    }
+
     internal sealed class NetworkShareForm : Form
     {
-        private readonly TextBox txtUnc = new TextBox();
+        private readonly ComboBox cbUnc = new ComboBox();     // type a share, or pick a saved one
+        private readonly CheckBox chkRemember = new CheckBox();
+        private readonly Button btnForget = new Button();
         private readonly TextBox txtUser = new TextBox();
         private readonly TextBox txtPass = new TextBox();
         private readonly TextBox txtFile = new TextBox();
@@ -39,60 +262,86 @@ namespace DriveCloner
             Text = forRestore ? "DriveCloner - Restore from network (SMB)" : "DriveCloner - Network destination (SMB)";
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(480, 250);
+            ClientSize = new Size(480, 276);
 
-            Label l1 = new Label(); l1.Text = "Network folder  (\\\\server-or-IP\\share):"; l1.SetBounds(14, 12, 452, 18);
-            txtUnc.SetBounds(14, 32, 452, 23); txtUnc.Text = "\\\\";
+            Label l1 = new Label(); l1.Text = "Network folder  (\\\\server-or-IP\\share) - type one, or pick a saved one:"; l1.SetBounds(14, 12, 452, 18);
+            cbUnc.DropDownStyle = ComboBoxStyle.DropDown; cbUnc.SetBounds(14, 32, 366, 23); cbUnc.Text = "\\\\";
+            cbUnc.SelectedIndexChanged += delegate { PickSaved(cbUnc.SelectedItem as SavedShare); };
+            btnForget.Text = "Forget"; btnForget.SetBounds(386, 31, 80, 25); btnForget.Enabled = false;
+            btnForget.Click += delegate { ForgetSelected(); };
 
             Label l2 = new Label(); l2.Text = "User:"; l2.SetBounds(14, 66, 44, 18);
             txtUser.SetBounds(60, 63, 180, 23);
             Label l3 = new Label(); l3.Text = "Password:"; l3.SetBounds(256, 66, 64, 18);
             txtPass.SetBounds(322, 63, 144, 23); txtPass.UseSystemPasswordChar = true;
 
-            Label l4 = new Label(); l4.Text = "File name:"; l4.SetBounds(14, 100, 64, 18);
-            txtFile.SetBounds(80, 97, 386, 23); txtFile.Text = string.IsNullOrEmpty(suggestedFile) ? "pc-backup.wim" : suggestedFile;
+            chkRemember.SetBounds(60, 91, 406, 20);
+            if (SavedShares.CanRememberPasswords)
+                chkRemember.Text = "Remember the password on this PC (encrypted for your Windows account)";
+            else
+            {
+                chkRemember.Text = "Remember password - not possible in the rescue USB (share and user are remembered)";
+                chkRemember.Enabled = false;
+            }
+
+            Label l4 = new Label(); l4.Text = "File name:"; l4.SetBounds(14, 124, 64, 18);
+            txtFile.SetBounds(80, 121, 386, 23); txtFile.Text = string.IsNullOrEmpty(suggestedFile) ? "pc-backup.wim" : suggestedFile;
             l4.Visible = !forRestore; txtFile.Visible = !forRestore;   // restore browses for the file instead
 
-            Button btnTest = new Button(); btnTest.Text = "Test connection"; btnTest.SetBounds(14, 134, 140, 28);
+            Button btnTest = new Button(); btnTest.Text = "Test connection"; btnTest.SetBounds(14, 158, 140, 28);
             btnTest.Click += delegate { Test(); };
 
-            status.SetBounds(14, 170, 452, 40); status.ForeColor = SystemColors.GrayText;
+            status.SetBounds(14, 194, 452, 40); status.ForeColor = SystemColors.GrayText;
             status.Text = forRestore
                 ? "Enter the share and credentials, then Test. Next you'll pick the backup file on it. Tip: use the IP address."
                 : "Enter the share and credentials, then Test. Tip: use the IP address; use WIM for the backup.";
 
-            Button ok = new Button(); ok.Text = forRestore ? "Connect && pick file" : "Use this share"; ok.SetBounds(238, 214, 140, 30); ok.DialogResult = DialogResult.OK;
-            Button cancel = new Button(); cancel.Text = "Cancel"; cancel.SetBounds(386, 214, 80, 30); cancel.DialogResult = DialogResult.Cancel;
+            Button ok = new Button(); ok.Text = forRestore ? "Connect && pick file" : "Use this share"; ok.SetBounds(238, 240, 140, 30); ok.DialogResult = DialogResult.OK;
+            Button cancel = new Button(); cancel.Text = "Cancel"; cancel.SetBounds(386, 240, 80, 30); cancel.DialogResult = DialogResult.Cancel;
             ok.Click += delegate { if (!Commit()) { DialogResult = DialogResult.None; } };
             cancel.Click += delegate { Unmap(); };
 
-            Controls.AddRange(new Control[] { l1, txtUnc, l2, txtUser, l3, txtPass, l4, txtFile, btnTest, status, ok, cancel });
+            Controls.AddRange(new Control[] { l1, cbUnc, btnForget, l2, txtUser, l3, txtPass, chkRemember, l4, txtFile, btnTest, status, ok, cancel });
             AcceptButton = btnTest; CancelButton = cancel;
             FormClosed += delegate { if (DialogResult != DialogResult.OK) Unmap(); };
 
-            try   // pre-fill the last share/user (never the password)
-            {
-                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey("Software\\DriveCloner"))
-                    if (k != null)
-                    {
-                        string s = k.GetValue("LastShare") as string; if (!string.IsNullOrEmpty(s)) txtUnc.Text = s;
-                        string u = k.GetValue("LastUser") as string; if (!string.IsNullOrEmpty(u)) txtUser.Text = u;
-                    }
-            }
-            catch (Exception) { }
+            // Offer the saved shares, most recent first, and pre-fill the latest one.
+            LoadSaved();
+            if (cbUnc.Items.Count > 0) cbUnc.SelectedIndex = 0;
+        }
+
+        private void LoadSaved()
+        {
+            cbUnc.Items.Clear();
+            foreach (SavedShare s in SavedShares.Load()) cbUnc.Items.Add(s);
+        }
+
+        private void PickSaved(SavedShare s)
+        {
+            btnForget.Enabled = s != null;
+            if (s == null) return;
+            Unmap();   // a different share than the one tested
+            txtUser.Text = s.User;
+            txtPass.Text = s.Password;
+            chkRemember.Checked = s.Password.Length > 0;
+            status.ForeColor = SystemColors.GrayText;
+            status.Text = "Saved share: " + s.Describe() + "." + (s.Password.Length == 0 ? " Enter the password if it needs one." : "");
+        }
+
+        private void ForgetSelected()
+        {
+            SavedShare s = cbUnc.SelectedItem as SavedShare;
+            if (s == null) return;
+            SavedShares.Forget(s);
+            LoadSaved();
+            cbUnc.Text = "\\\\"; txtUser.Text = ""; txtPass.Text = ""; chkRemember.Checked = false; btnForget.Enabled = false;
+            status.ForeColor = SystemColors.GrayText;
+            status.Text = "Forgot " + s.Unc + ".";
         }
 
         private void SaveShare()
         {
-            try
-            {
-                using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.CreateSubKey("Software\\DriveCloner"))
-                {
-                    k.SetValue("LastShare", txtUnc.Text.Trim());
-                    k.SetValue("LastUser", txtUser.Text.Trim());
-                }
-            }
-            catch (Exception) { }
+            SavedShares.Remember(cbUnc.Text, txtUser.Text, chkRemember.Checked ? txtPass.Text : null);
         }
 
         private static string NetExe { get { return Path.Combine(Environment.SystemDirectory, "net.exe"); } }
@@ -116,7 +365,7 @@ namespace DriveCloner
         private string Map()
         {
             Unmap();
-            string unc = txtUnc.Text.Trim();
+            string unc = cbUnc.Text.Trim();
             if (!unc.StartsWith("\\\\") || unc.Length < 5) throw new IOException("Enter the share as \\\\server\\share (two backslashes).");
             char L = FreeLetter();
             if (L == '\0') throw new IOException("No free drive letter is available to map the share.");
