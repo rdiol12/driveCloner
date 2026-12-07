@@ -1,0 +1,7 @@
+# Compiled output (built fresh by Build.cmd and the release workflow)
+*.exe
+
+# Backup / scratch copies of the source
+*.orig
+*.bak
+1DriveCloner.cs
