@@ -244,7 +244,7 @@ namespace DriveCloner
     internal sealed class NetworkShareForm : Form
     {
         private readonly ComboBox cbUnc = new FluentCombo();     // type a share, or pick a saved one
-        private readonly CheckBox chkRemember = new CheckBox();
+        private readonly CheckBox chkRemember = new FluentCheck();
         private readonly Button btnForget = new FluentButton();
         private readonly TextBox txtUser = new TextBox();
         private readonly TextBox txtPass = new TextBox();
@@ -1275,7 +1275,7 @@ namespace DriveCloner
             rescan.Text = "Rescan"; rescan.SetBounds(352, 12, 84, 26); rescan.Click += delegate { StartScan(); };
             Label l2 = new Label(); l2.Text = "Password:"; l2.SetBounds(12, 52, 70, 20);
             txtPw.SetBounds(86, 49, 350, 23); txtPw.UseSystemPasswordChar = true;
-            CheckBox show = new CheckBox(); show.Text = "Show password"; show.SetBounds(86, 78, 140, 20);
+            CheckBox show = new FluentCheck(); show.Text = "Show password"; show.SetBounds(86, 78, 140, 20);
             show.CheckedChanged += delegate { txtPw.UseSystemPasswordChar = !show.Checked; };
             status.SetBounds(12, 104, 424, 88); status.ForeColor = Theme.Sub;   // room for multi-part errors
             connect.Text = "Connect"; connect.SetBounds(266, 200, 84, 30); connect.Click += delegate { StartConnect(); };

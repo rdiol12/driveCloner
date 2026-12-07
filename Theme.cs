@@ -406,6 +406,73 @@ namespace DriveCloner
         }
     }
 
+    // Check boxes and radio buttons with a theme-coloured glyph (the stock ones stay white in dark mode and look
+    // like Windows 95 inside WinPE, which has no visual styles).
+    internal static class GlyphPaint
+    {
+        public static void Draw(ButtonBase c, PaintEventArgs e, bool isChecked, bool radio, bool hover)
+        {
+            Palette t = Theme.Cur;
+            Graphics g = e.Graphics;
+            using (SolidBrush b = new SolidBrush(c.Parent != null ? c.Parent.BackColor : t.Page)) g.FillRectangle(b, c.ClientRectangle);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            float d = Math.Min(Theme.S(16), c.Height - 2);
+            RectangleF box = new RectangleF(1.5f, (c.Height - d) / 2f, d - 1f, d - 1f);
+            Color on = c.Enabled ? t.Accent : t.Disabled, edge = c.Enabled ? (hover ? t.Text : t.Sub) : t.Disabled;
+            using (GraphicsPath p = radio ? Ellipse(box) : Theme.Round(box, Theme.S(3)))
+            {
+                if (isChecked) { using (SolidBrush b = new SolidBrush(on)) g.FillPath(b, p); }
+                else
+                {
+                    using (SolidBrush b = new SolidBrush(t.Field)) g.FillPath(b, p);
+                    using (Pen pen = new Pen(edge)) g.DrawPath(pen, p);
+                }
+            }
+            if (isChecked && radio)
+                using (SolidBrush b = new SolidBrush(t.OnAccent)) g.FillEllipse(b, RectangleF.Inflate(box, -d * 0.28f, -d * 0.28f));
+            else if (isChecked)
+                using (Pen pen = new Pen(t.OnAccent, Math.Max(1.5f, d * 0.12f)))
+                {
+                    pen.StartCap = LineCap.Round; pen.EndCap = LineCap.Round; pen.LineJoin = LineJoin.Round;
+                    g.DrawLines(pen, new PointF[] { new PointF(box.X + d * 0.22f, box.Y + d * 0.5f), new PointF(box.X + d * 0.41f, box.Y + d * 0.68f), new PointF(box.X + d * 0.74f, box.Y + d * 0.28f) });
+                }
+            Rectangle tr = new Rectangle((int)d + Theme.S(4), 0, c.Width - (int)d - Theme.S(4), c.Height);
+            // One line (cut with "..." if too long) unless the control was made tall enough for two.
+            bool multi = c.Height >= c.Font.Height * 2;
+            TextFormatFlags fl = TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding |
+                                 (multi ? TextFormatFlags.WordBreak : TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+            if (!c.Focused) fl |= TextFormatFlags.HidePrefix;
+            Color text = !c.Enabled ? t.Disabled : c.ForeColor;
+            TextRenderer.DrawText(g, c.Text, c.Font, tr, text, fl);
+            if (c.Focused)
+            {
+                Size ts = TextRenderer.MeasureText(g, c.Text, c.Font, tr.Size, fl);
+                Rectangle fr = new Rectangle(tr.X - 2, Math.Max(0, (c.Height - ts.Height) / 2 - 1), Math.Min(tr.Width, ts.Width + 4), Math.Min(c.Height - 1, ts.Height + 2));
+                ControlPaint.DrawFocusRectangle(g, fr, text, c.Parent != null ? c.Parent.BackColor : t.Page);
+            }
+        }
+
+        private static GraphicsPath Ellipse(RectangleF r) { GraphicsPath p = new GraphicsPath(); p.AddEllipse(r); return p; }
+    }
+
+    internal sealed class FluentCheck : CheckBox, IThemed
+    {
+        private bool hover;
+        public void ThemeChanged() { Invalidate(); }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnPaint(PaintEventArgs e) { GlyphPaint.Draw(this, e, Checked, false, hover); }
+    }
+
+    internal sealed class FluentRadio : RadioButton, IThemed
+    {
+        private bool hover;
+        public void ThemeChanged() { Invalidate(); }
+        protected override void OnMouseEnter(EventArgs e) { hover = true; Invalidate(); base.OnMouseEnter(e); }
+        protected override void OnMouseLeave(EventArgs e) { hover = false; Invalidate(); base.OnMouseLeave(e); }
+        protected override void OnPaint(PaintEventArgs e) { GlyphPaint.Draw(this, e, Checked, true, hover); }
+    }
+
     // A flat ComboBox whose drop-down arrow and border follow the theme (the stock flat one draws a black arrow).
     internal sealed class FluentCombo : ComboBox
     {

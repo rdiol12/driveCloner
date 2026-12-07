@@ -153,7 +153,7 @@ namespace DriveCloner
     {
         private readonly ComboBox cbUser = new FluentCombo();
         private readonly TextBox txtPw = new TextBox();
-        private readonly CheckBox chkBlank = new CheckBox();
+        private readonly CheckBox chkBlank = new FluentCheck();
         private readonly TextBox txtConfirm = new TextBox();
         private readonly Button ok = new FluentButton();
         private readonly List<SamAccount> users;
@@ -219,10 +219,10 @@ namespace DriveCloner
     // "Deployment settings": what DriveCloner adds to a restored Windows image so it sets itself up unattended.
     internal sealed class ProvisionForm : Form
     {
-        private readonly CheckBox chkOn = new CheckBox();
+        private readonly CheckBox chkOn = new FluentCheck();
         private readonly TextBox txtName = new TextBox(), txtAsset = new TextBox(), txtUser = new TextBox(), txtPw = new TextBox();
         private readonly TextBox txtLocale = new TextBox(), txtZone = new TextBox();
-        private readonly CheckBox chkOobe = new CheckBox(), chkDrivers = new CheckBox();
+        private readonly CheckBox chkOobe = new FluentCheck(), chkDrivers = new FluentCheck();
         private readonly TextBox txtDomain = new TextBox(), txtDomUser = new TextBox(), txtDomPw = new TextBox(), txtOu = new TextBox();
         private readonly TextBox txtPpkg = new TextBox(), txtScripts = new TextBox();
 

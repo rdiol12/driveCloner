@@ -27,29 +27,31 @@ namespace DriveCloner
         private readonly Label lblPage = new Label();          // big title of the current page
         private readonly NetButton netButton = new NetButton();
         private readonly HomeView home = new HomeView();
+        private readonly ProgressView progress = new ProgressView();   // covers the pages while an operation runs
+        private DateTime jobStarted;
         private const int NavW = 212, HeadH = 40;              // room the menu and the header take (unscaled px)
         private readonly ComboBox cbSrc = new FluentCombo();
         private readonly ComboBox cbDst = new FluentCombo();
         private readonly ComboBox cbVt = new FluentCombo();
         private readonly Label lblInfo = new Label();
-        private readonly CheckBox chkVerify = new CheckBox();
-        private readonly CheckBox chkSkipBad = new CheckBox();
-        private readonly CheckBox chkGpt = new CheckBox();
-        private readonly CheckBox chkSecureBoot = new CheckBox();
+        private readonly CheckBox chkVerify = new FluentCheck();
+        private readonly CheckBox chkSkipBad = new FluentCheck();
+        private readonly CheckBox chkGpt = new FluentCheck();
+        private readonly CheckBox chkSecureBoot = new FluentCheck();
         private readonly Button btnRefresh = new FluentButton();
         private readonly Button btnClone = new FluentButton();
         private readonly Button btnTest = new FluentButton();
         // "Back up a drive" tab
         private readonly ComboBox cbBkDrive = new FluentCombo();
-        private readonly RadioButton rbBkImg = new RadioButton();
-        private readonly RadioButton rbBkWim = new RadioButton();
-        private readonly RadioButton rbBkFiles = new RadioButton();
+        private readonly RadioButton rbBkImg = new FluentRadio();
+        private readonly RadioButton rbBkWim = new FluentRadio();
+        private readonly RadioButton rbBkFiles = new FluentRadio();
         private readonly Label lblBkKind = new Label();
         private readonly Label lblBkPart = new Label();
         private readonly ComboBox cbBkPart = new FluentCombo();
-        private readonly CheckBox chkBkVerify = new CheckBox();
-        private readonly CheckBox chkBkSkipBad = new CheckBox();
-        private readonly CheckBox chkBkSmall = new CheckBox();
+        private readonly CheckBox chkBkVerify = new FluentCheck();
+        private readonly CheckBox chkBkSkipBad = new FluentCheck();
+        private readonly CheckBox chkBkSmall = new FluentCheck();
         private readonly TextBox txtBkFile = new TextBox();
         private readonly Button btnBkBrowse = new FluentButton();
         private readonly Button btnBkNet = new FluentButton();
@@ -63,11 +65,11 @@ namespace DriveCloner
         private readonly Label lblRsEdition = new Label();
         private readonly ComboBox cbRsEdition = new FluentCombo();
         private readonly ComboBox cbRsDrive = new FluentCombo();
-        private readonly CheckBox chkRsOption = new CheckBox();
+        private readonly CheckBox chkRsOption = new FluentCheck();
         private readonly Button btnRsStart = new FluentButton();
         private string rsMode = "";
         // "Boot USB" tab
-        private readonly CheckBox chkImagesPart = new CheckBox();
+        private readonly CheckBox chkImagesPart = new FluentCheck();
         private readonly NumericUpDown nudIsoGb = new NumericUpDown();
         private readonly Button btnVtRescue = new FluentButton();
         private readonly Button btnVtDrivers = new FluentButton();
@@ -88,7 +90,7 @@ namespace DriveCloner
         private readonly FluentBar bar = new FluentBar();
         private readonly Button btnCancel = new FluentButton();
         private readonly Label lblStatus = new Label();
-        private readonly CheckBox chkShutdown = new CheckBox();
+        private readonly CheckBox chkShutdown = new FluentCheck();
         private readonly TextBox txtLog = new TextBox();
         private readonly System.Windows.Forms.Timer timer = new System.Windows.Forms.Timer();
         private readonly Button btnRsCheck = new FluentButton();
@@ -122,33 +124,33 @@ namespace DriveCloner
         private readonly Button btnRecHideFromLogin = new FluentButton();
         private readonly Button btnRecDeleteUser = new FluentButton();
         private readonly TextBox txtRecNewUser = new TextBox();
-        private readonly CheckBox chkRecNewUserAdmin = new CheckBox();
+        private readonly CheckBox chkRecNewUserAdmin = new FluentCheck();
         private readonly Button btnRecCreateUser = new FluentButton();
         private readonly Button btnRecRenameUser = new FluentButton();
 
 
         // "Image from a VM" tab
-        private readonly RadioButton rbVmHyperV = new RadioButton();
-        private readonly RadioButton rbVmFile = new RadioButton();
+        private readonly RadioButton rbVmHyperV = new FluentRadio();
+        private readonly RadioButton rbVmFile = new FluentRadio();
         private readonly ComboBox cbVm = new FluentCombo();
         private readonly Button btnVmRefresh = new FluentButton();
         private readonly TextBox txtVmFile = new TextBox();
         private readonly Button btnVmFileBrowse = new FluentButton();
-        private readonly CheckBox chkVmSysprep = new CheckBox();
-        private readonly CheckBox chkVmFixApps = new CheckBox();
-        private readonly CheckBox chkVmReSysprep = new CheckBox();
-        private readonly CheckBox chkVmKeepApps = new CheckBox();
-        private readonly CheckBox chkVmSysprepQuiet = new CheckBox();
+        private readonly CheckBox chkVmSysprep = new FluentCheck();
+        private readonly CheckBox chkVmFixApps = new FluentCheck();
+        private readonly CheckBox chkVmReSysprep = new FluentCheck();
+        private readonly CheckBox chkVmKeepApps = new FluentCheck();
+        private readonly CheckBox chkVmSysprepQuiet = new FluentCheck();
         private readonly Label lblVmUser = new Label();
         private readonly TextBox txtVmUser = new TextBox();
         private readonly Label lblVmPass = new Label();
         private readonly TextBox txtVmPass = new TextBox();
-        private readonly CheckBox chkVmCheckpoint = new CheckBox();
+        private readonly CheckBox chkVmCheckpoint = new FluentCheck();
         private readonly TextBox txtVmCheckpointName = new TextBox();
         private readonly Label lblVmInfo = new Label();
         private readonly TextBox txtVmOut = new TextBox();
         private readonly Button btnVmOutBrowse = new FluentButton();
-        private readonly CheckBox chkVmSmall = new CheckBox();
+        private readonly CheckBox chkVmSmall = new FluentCheck();
         private readonly Button btnVmStart = new FluentButton();
         private bool vmsLoaded;
         private string vmOutSuggested = "";
@@ -243,7 +245,8 @@ namespace DriveCloner
             txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
 
             Controls.AddRange(new Control[] { tabs, bar, btnCancel, lblStatus, chkShutdown, lnkCopyLog, txtLog });
-            ((FluentButton)btnBkStart).Primary = true; ((FluentButton)btnRsStart).Primary = true;
+            foreach (Button main in new Button[] { btnBkStart, btnRsStart, btnClone, btnVmStart, btnVtInstall })
+                ((FluentButton)main).Primary = true;   // each page's main action gets the accent colour
 
             // ---- the Windows 11-style shell: left menu, page title, network button ----
             foreach (Control c in Controls) c.Location = new Point(c.Left + NavW, c.Top + HeadH);
@@ -270,7 +273,12 @@ namespace DriveCloner
             netButton.ConnectWifi = delegate { using (WifiForm f = new WifiForm()) f.ShowDialog(this); NetMonitor.Refresh(); };
             netButton.LoadDrivers = delegate { LoadDriversIntoPe(); };
 
-            Controls.AddRange(new Control[] { nav, lblPage, netButton });
+            progress.Bounds = tabs.Bounds;
+            progress.Anchor = tabs.Anchor;
+            progress.Visible = false;
+
+            Controls.AddRange(new Control[] { nav, lblPage, netButton, progress });
+            progress.BringToFront();
             FormClosed += delegate { NetMonitor.Stop(); };
 
             timer.Interval = 400;
@@ -7113,6 +7121,8 @@ namespace DriveCloner
             speed = 0;
 
             SetBusy(true);
+            progress.Begin();
+            jobStarted = DateTime.UtcNow;
             bar.Style = ProgressBarStyle.Marquee;
             lblStatus.Text = "Starting...";
             Taskbar.State(this, Taskbar.Busy);
@@ -7163,6 +7173,7 @@ namespace DriveCloner
                 timer.Stop();
                 job = null;
                 SetBusy(false);
+                progress.Visible = false;
                 bar.Style = ProgressBarStyle.Blocks;
 
                 // A per-operation success callback (e.g. refresh the account list). Taken once, run only on success.
@@ -7239,8 +7250,27 @@ namespace DriveCloner
                 speed = 0;
             }
 
+            // The progress screen replaces the (disabled) page once the operation has run for a moment - quick ones
+            // such as refreshing a list never flash it.
+            if (!progress.Visible && (DateTime.UtcNow - jobStarted).TotalSeconds >= 0.8)
+            {
+                progress.Visible = true;
+                progress.BringToFront();
+            }
+            if (progress.Visible)
+            {
+                string from = "", to = "";
+                foreach (KeyValuePair<string, string> note in current.Notes())
+                {
+                    if (note.Key == "Source") from = note.Value;
+                    else if (note.Key == "Target") to = note.Value;
+                }
+                progress.SetEnds(from, to);
+            }
+
             if (total <= 0)
             {
+                progress.Report(phase, 0, 0, 0, false, current.CancelRequested);
                 bar.Style = ProgressBarStyle.Marquee;
                 Text = phase + " - " + Title;
                 Taskbar.State(this, Taskbar.Busy);
@@ -7278,6 +7308,7 @@ namespace DriveCloner
             }
             if (current.CancelRequested) status.Append("  -  cancelling...");
             lblStatus.Text = status.ToString();
+            progress.Report(phase, done, total, speed, current.ShowBytes, current.CancelRequested);
         }
 
         private void SetBusy(bool busy)
