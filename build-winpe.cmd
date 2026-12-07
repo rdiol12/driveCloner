@@ -95,6 +95,15 @@ if exist "%HERE%drivers" (
     dism /Image:"%MNT%" /Add-Driver /Driver:"%HERE%drivers" /Recurse /ForceUnsigned
 )
 
+rem --- bundled network (Ethernet) drivers from "net-drivers": injected so wpeinit brings the wired line up at boot,
+rem  and copied next to DriveCloner.exe so the app can retry them (drvload) when no installed Windows is attached ---
+if exist "%HERE%net-drivers" (
+    echo.
+    echo === Injecting bundled network drivers from "%HERE%net-drivers" ===
+    dism /Image:"%MNT%" /Add-Driver /Driver:"%HERE%net-drivers" /Recurse /ForceUnsigned
+    xcopy /e /i /y /q "%HERE%net-drivers" "%MNT%\DriveCloner\net-drivers\" >nul
+)
+
 rem --- commit and build the ISO ---
 dism /Unmount-Image /MountDir:"%MNT%" /Commit || (echo unmount failed & pause & exit /b 1)
 if exist "%HERE%DriveClonerPE.iso" del "%HERE%DriveClonerPE.iso"

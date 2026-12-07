@@ -4908,6 +4908,23 @@ namespace DriveCloner
                 Proc.Run(AdkDism, "/Image:\"" + mnt + "\" /Add-Driver /Driver:\"" + driversDir + "\" /Recurse /ForceUnsigned", job, null, o);
             }
 
+            // Bundled NIC drivers ("net-drivers" next to DriveCloner.exe): injected so wpeinit brings the wired line up at
+            // boot on any PC whose card they cover, and copied in as-is for the app's runtime fallback (drvload).
+            string netDrv = null;
+            foreach (string name in new string[] { "net-drivers", "netdrivers" })
+            {
+                string d = Path.Combine(Path.GetDirectoryName(appExe) ?? ".", name);
+                if (Directory.Exists(d) && Directory.GetFiles(d, "*.inf", SearchOption.AllDirectories).Length > 0) { netDrv = d; break; }
+            }
+            if (netDrv != null)
+            {
+                job.Log("Injecting the bundled network drivers from " + netDrv + "...");
+                StringBuilder o = new StringBuilder();
+                int rc = Proc.Run(AdkDism, "/Image:\"" + mnt + "\" /Add-Driver /Driver:\"" + netDrv + "\" /Recurse /ForceUnsigned", job, null, o);
+                if (rc != 0) job.Log("  some bundled drivers were not added (DISM code " + rc + ") - the app will retry them at boot.");
+                CopyTree(netDrv, Path.Combine(mnt, @"DriveCloner\net-drivers"));
+            }
+
             if (wifi)
             {
                 try { GraftWifi(job, mnt); }
@@ -4931,6 +4948,16 @@ namespace DriveCloner
             try { if (File.Exists(outIso)) File.Delete(outIso); } catch (Exception) { }
             job.Log("Building the ISO...");
             ViaEnv(job, "MakeWinPEMedia /ISO \"" + pe + "\" \"" + outIso + "\"", "MakeWinPEMedia");
+        }
+
+        // Copies a folder tree (files + subfolders), overwriting.
+        private static void CopyTree(string src, string dst)
+        {
+            Directory.CreateDirectory(dst);
+            foreach (string f in Directory.GetFiles(src))
+                File.Copy(f, Path.Combine(dst, Path.GetFileName(f)), true);
+            foreach (string d in Directory.GetDirectories(src))
+                CopyTree(d, Path.Combine(dst, Path.GetFileName(d)));
         }
 
         // EXPERIMENTAL / BEST EFFORT: graft a WLAN (WiFi) stack into the mounted WinPE so "Connect to WiFi" can work there.
@@ -10828,6 +10855,8 @@ namespace DriveCloner
         }
 
         // Driver stores of any installed Windows found on the attached disks (not WinPE's own X:).
+        // Covers both a live Windows and a Windows.old left by an upgrade, on every ready volume - so a bare-metal
+        // restore (where the only Windows may be an upgrade leftover) still has somewhere to borrow a NIC driver from.
         private List<string> WindowsDriverStores()
         {
             List<string> list = new List<string>();
@@ -10838,12 +10867,79 @@ namespace DriveCloner
                 {
                     if (!di.IsReady) continue;
                     if (string.Equals(di.Name, self, StringComparison.OrdinalIgnoreCase)) continue;
-                    string repo = Path.Combine(di.Name, @"Windows\System32\DriverStore\FileRepository");
-                    if (Directory.Exists(repo)) list.Add(repo);
+                    foreach (string winDir in new string[] { "Windows", "Windows.old" })
+                    {
+                        string repo = Path.Combine(di.Name, winDir + @"\System32\DriverStore\FileRepository");
+                        if (Directory.Exists(repo) && !list.Contains(repo)) list.Add(repo);
+                    }
                 }
                 catch (Exception) { }
             }
             return list;
+        }
+
+        // A folder of NIC drivers bundled with the app / baked into the rescue ISO, used as a fallback when no
+        // installed Windows is attached to borrow from (e.g. a fresh restore onto an erased disk). IT staff can drop
+        // their Ethernet driver's .inf tree here so the wired line always comes up. Returns null when absent/empty.
+        private static string BundledNetDriverDir()
+        {
+            try
+            {
+                string exeDir = Path.GetDirectoryName(Application.ExecutablePath);
+                foreach (string name in new string[] { "net-drivers", "netdrivers" })
+                {
+                    string d = Path.Combine(exeDir ?? ".", name);
+                    if (Directory.Exists(d) && Directory.GetFiles(d, "*.inf", SearchOption.AllDirectories).Length > 0)
+                        return d;
+                }
+            }
+            catch (Exception) { }
+            return null;
+        }
+
+        // True when at least one non-virtual network adapter is up and holds a routable IPv4 address (a real DHCP/static
+        // lease, not a 169.254.x APIPA self-assignment). `detail` is filled with a short human-readable status either way.
+        private static bool NetworkIsUp(out string detail)
+        {
+            StringBuilder sb = new StringBuilder();
+            bool any = false;
+            try
+            {
+                foreach (System.Net.NetworkInformation.NetworkInterface n in
+                         System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces())
+                {
+                    System.Net.NetworkInformation.NetworkInterfaceType t = n.NetworkInterfaceType;
+                    if (t == System.Net.NetworkInformation.NetworkInterfaceType.Loopback ||
+                        t == System.Net.NetworkInformation.NetworkInterfaceType.Tunnel) continue;
+                    if (n.OperationalStatus != System.Net.NetworkInformation.OperationalStatus.Up) continue;
+                    foreach (System.Net.NetworkInformation.UnicastIPAddressInformation ua in n.GetIPProperties().UnicastAddresses)
+                    {
+                        if (ua.Address.AddressFamily != System.Net.Sockets.AddressFamily.InterNetwork) continue;
+                        byte[] b = ua.Address.GetAddressBytes();
+                        if (b[0] == 127) continue;                      // loopback
+                        if (b[0] == 169 && b[1] == 254) continue;        // APIPA - adapter is up but got no lease
+                        string kind = t == System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211 ? "WiFi" : "wired";
+                        sb.Append(sb.Length > 0 ? ", " : "").Append(kind).Append(" ").Append(ua.Address);
+                        any = true;
+                    }
+                }
+            }
+            catch (Exception ex) { detail = "could not read network state (" + ex.Message.Split('\r')[0] + ")"; return false; }
+            detail = any ? "network is up: " + sb : "no adapter has an IP address yet";
+            return any;
+        }
+
+        // Asks WinPE (or Windows) to bring the wired line up now, rather than waiting for the next DHCP cycle - run after
+        // a NIC driver is loaded so the adapter picks up a lease immediately. Best effort; failures are swallowed.
+        private static void InitializeNetworkNow(Job j)
+        {
+            if (!WinPeBuilder.IsWinPe()) return;   // a normal Windows already has its lease; don't disturb it
+            try
+            {
+                Proc.Run(Path.Combine(Environment.SystemDirectory, "wpeutil.exe"), "InitializeNetwork", j, null, new StringBuilder());
+                Proc.Run(Path.Combine(Environment.SystemDirectory, "ipconfig.exe"), "/renew", j, null, new StringBuilder());
+            }
+            catch (Exception) { }
         }
 
         // Loads one driver INF into the RUNNING system right now. In WinPE "dism /online /Add-Driver" does not work
@@ -10911,19 +11007,66 @@ namespace DriveCloner
             StartOp(delegate(Job j)
             {
                 j.Begin("Loading this PC's network drivers", 0);
-                int total = 0;
-                foreach (string s in stores)
+                int total = LoadNetInfs(j, stores);
+
+                // Bring the line up now and check it really got an address. A loaded driver is not the same as a working
+                // connection - the old message only said Ethernet "should" come up, which hid the case where it never did.
+                InitializeNetworkNow(j);
+                string status;
+                bool up = WaitForNetwork(j, 20000, out status);
+
+                // Fallback: nothing borrowed from an installed Windows gave a lease (or there was none - a bare-metal
+                // restore onto an erased disk). Try the NIC drivers bundled with the app / baked into the ISO.
+                string bundled = BundledNetDriverDir();
+                if (!up && bundled != null)
                 {
-                    List<string> infs = NetworkInfsIn(s);
-                    j.Log("Found " + infs.Count + " network driver(s) in " + s);
-                    foreach (string inf in infs)
-                        if (LoadDriverLive(j, inf)) { total++; j.Log("  loaded " + Path.GetFileName(inf)); }
+                    j.Log("No working connection yet - trying the bundled network drivers in " + bundled + " ...");
+                    total += LoadNetInfs(j, new List<string> { bundled });
+                    InitializeNetworkNow(j);
+                    up = WaitForNetwork(j, 20000, out status);
                 }
-                j.Log("=== Finished loading network drivers: " + total + " driver(s) installed. ===");
-                j.Summary = total + " network driver(s) loaded. Wired Ethernet should come up within a few seconds. " +
-                            "WiFi also needs the WLAN stack, which only exists if it was grafted into the ISO at build time " +
-                            "(Build rescue ISO -> add WiFi). Then Back up / restore over Network (SMB) and Connect to WiFi can work here.";
+
+                j.Log("=== Finished loading network drivers: " + total + " driver(s) installed. " + status + ". ===");
+                if (up)
+                    j.Summary = "Network ready (" + status.Replace("network is up: ", "") + "). Back up / restore over Network (SMB) " +
+                                "and downloads will work here.";
+                else
+                    j.Summary = total + " network driver(s) loaded, but " + status + ".\r\n\r\n" +
+                                "- Check the Ethernet cable is plugged in and the port's link light is on.\r\n" +
+                                "- If this PC's network card still has no driver, put its .inf driver in a \"net-drivers\" folder next to " +
+                                "DriveCloner.exe and rebuild the rescue ISO (or attach a disk with an installed Windows from this PC).\r\n" +
+                                "- A USB-Ethernet adapter or phone USB tethering also works.";
             });
+        }
+
+        // Loads every network-class INF found under each folder into the running system. Returns how many loaded.
+        private static int LoadNetInfs(Job j, List<string> stores)
+        {
+            int total = 0;
+            foreach (string s in stores)
+            {
+                List<string> infs = NetworkInfsIn(s);
+                j.Log("Found " + infs.Count + " network driver(s) in " + s);
+                foreach (string inf in infs)
+                    if (LoadDriverLive(j, inf)) { total++; j.Log("  loaded " + Path.GetFileName(inf)); }
+            }
+            return total;
+        }
+
+        // Polls until an adapter holds a real IPv4 lease or the timeout passes (DHCP can take several seconds after a
+        // driver loads). Logs the final state. Returns true when the network is up.
+        private static bool WaitForNetwork(Job j, int timeoutMs, out string status)
+        {
+            DateTime until = DateTime.UtcNow.AddMilliseconds(timeoutMs);
+            bool up;
+            while (true)
+            {
+                up = NetworkIsUp(out status);
+                if (up || DateTime.UtcNow >= until) break;
+                System.Threading.Thread.Sleep(2000);
+            }
+            j.Log((up ? "OK: " : "Not connected: ") + status);
+            return up;
         }
 
         private bool driversAutoTried;
@@ -10935,13 +11078,18 @@ namespace DriveCloner
             driversAutoTried = true;
             if (!WinPeBuilder.IsWinPe()) return;
             List<string> stores = WindowsDriverStores();
-            if (stores.Count == 0)
+            if (stores.Count == 0 && BundledNetDriverDir() == null)
             {
-                AppendLog("Rescue mode: no installed Windows was found on the disks to borrow drivers from. If the network card " +
-                          "is missing, use \"Load this PC's drivers now\" after attaching a disk, or bake it into the ISO.");
+                string st;
+                if (NetworkIsUp(out st)) { AppendLog("Rescue mode: " + st + "."); return; }
+                AppendLog("Rescue mode: no installed Windows was found on the disks to borrow drivers from, and no bundled " +
+                          "\"net-drivers\" folder is in the ISO. If the network card is missing, use \"Load this PC's drivers now\" " +
+                          "after attaching a disk, or put its driver in net-drivers next to DriveCloner.exe and rebuild the ISO.");
                 return;
             }
-            AppendLog("Rescue mode: auto-loading this machine's NETWORK drivers from its installed Windows (fast)...");
+            AppendLog(stores.Count > 0
+                ? "Rescue mode: auto-loading this machine's NETWORK drivers from its installed Windows (fast)..."
+                : "Rescue mode: no installed Windows attached - loading the bundled network drivers...");
             StartLoadNetworkDrivers(stores);
         }
 
@@ -10956,7 +11104,13 @@ namespace DriveCloner
                     "DriveCloner - Load drivers", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             }
             List<string> stores = WindowsDriverStores();
-            if (stores.Count == 0) { Info("No installed Windows was found on the attached disks to take drivers from."); return; }
+            if (stores.Count == 0)
+            {
+                if (BundledNetDriverDir() != null) { StartLoadNetworkDrivers(stores); return; }   // bundled net-drivers only
+                Info("No installed Windows was found on the attached disks to take drivers from, and there is no " +
+                     "\"net-drivers\" folder next to DriveCloner.exe.");
+                return;
+            }
             DialogResult r = MessageBox.Show(this,
                 "Load only the NETWORK drivers (WiFi + Ethernet) from this PC's installed Windows?\r\n\r\n" +
                 "Yes  =  network drivers only - fast, and usually all WinPE needs (storage drivers are built in).\r\n" +
