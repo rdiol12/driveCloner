@@ -23,7 +23,7 @@ namespace DriveCloner
     internal sealed class DiskGate : Form
     {
         private readonly TextBox box = new TextBox();
-        private readonly Button ok = new Button();
+        private readonly Button ok = new FluentButton();
 
         private static bool HasLetter(DiskInfo d, char letter)
         {
@@ -121,13 +121,13 @@ namespace DriveCloner
             Label head = new Label();
             head.Text = heading;
             head.Font = new Font(Font, FontStyle.Bold);
-            head.ForeColor = Color.Firebrick;
+            head.ForeColor = Theme.Bad;
             head.SetBounds(14, 12, 572, 22);
 
             TextBox info = new TextBox();
             info.Multiline = true; info.ReadOnly = true; info.ScrollBars = ScrollBars.Vertical; info.TabStop = false;
             info.Font = new Font("Consolas", Ui.Pt(9f));
-            info.BackColor = SystemColors.Window;
+            info.BackColor = Theme.Field;
             info.Text = Describe(disk);
             info.SetBounds(14, 40, 572, 150);
 
@@ -148,7 +148,7 @@ namespace DriveCloner
             ok.Enabled = false;
             ok.DialogResult = DialogResult.OK;
             ok.SetBounds(270, 428, 220, 30);
-            Button cancel = new Button();
+            Button cancel = new FluentButton();
             cancel.Text = "Cancel";
             cancel.DialogResult = DialogResult.Cancel;
             cancel.SetBounds(498, 428, 88, 30);
@@ -199,10 +199,10 @@ namespace DriveCloner
             ClientSize = new Size(520, 250);
             Label body = new Label(); body.Text = text; body.SetBounds(14, 12, 492, 150);
             Label ask = new Label(); ask.Text = "Type  " + word + "  to continue:"; ask.Font = new Font(Font, FontStyle.Bold);
-            ask.ForeColor = Color.Firebrick; ask.SetBounds(14, 172, 220, 20);
+            ask.ForeColor = Theme.Bad; ask.SetBounds(14, 172, 220, 20);
             TextBox box = new TextBox(); box.SetBounds(240, 169, 120, 23);
-            Button ok = new Button(); ok.Text = "Continue"; ok.Enabled = false; ok.DialogResult = DialogResult.OK; ok.SetBounds(326, 208, 86, 30);
-            Button cancel = new Button(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(420, 208, 86, 30);
+            Button ok = new FluentButton(); ok.Text = "Continue"; ok.Enabled = false; ok.DialogResult = DialogResult.OK; ok.SetBounds(326, 208, 86, 30);
+            Button cancel = new FluentButton(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(420, 208, 86, 30);
             box.TextChanged += delegate { ok.Enabled = box.Text.Trim() == word; };   // exact, case-sensitive
             Controls.AddRange(new Control[] { body, ask, box, ok, cancel });
             AcceptButton = ok; CancelButton = cancel; ActiveControl = box;
@@ -760,6 +760,7 @@ namespace DriveCloner
         {
             float f = Factor();
             if (f > 1.01f) form.Scale(new SizeF(f, f));
+            Theme.Apply(form);   // every window is sized through here, so this is also where it gets the app's look
         }
     }
 
