@@ -5,3 +5,6 @@
 *.orig
 *.bak
 1DriveCloner.cs
+
+# hashcat potfile (cracked-hash cache) - never commit
+*.potfile
