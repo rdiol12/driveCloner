@@ -1,0 +1,56 @@
+name: Build and publish DriveCloner.exe
+
+# Builds DriveCloner.exe with the in-box .NET Framework C# compiler (same as Build.cmd) on every push to
+# main - i.e. every merge - and publishes the exe as a GitHub Release. Also runnable on demand.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to create the Release
+
+concurrency:
+  group: build-publish
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Build DriveCloner.exe
+        shell: cmd
+        run: |
+          set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          if not exist "%CSC%" set "CSC=%WINDIR%\Microsoft.NET\Framework\v4.0.30319\csc.exe"
+          if not exist "%CSC%" (echo Could not find the .NET Framework 4 C# compiler. & exit /b 1)
+          set "ICON="
+          if exist app.ico set "ICON=/win32icon:app.ico"
+          "%CSC%" /nologo /target:winexe /optimize+ %ICON% /win32manifest:app.manifest /out:DriveCloner.exe ^
+            /r:System.Management.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
+            /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.ServiceProcess.dll ^
+            DriveCloner.cs ImageHiveReader.cs HiveHashExtractor.cs PasswordCracker.cs ImagingHelpers.cs
+          if errorlevel 1 (echo Build failed. & exit /b 1)
+          echo Built DriveCloner.exe
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DriveCloner
+          path: DriveCloner.exe
+          if-no-files-found: error
+
+      - name: Publish Release (push to main only)
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="build-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" DriveCloner.exe \
+            --target "$GITHUB_SHA" \
+            --title "DriveCloner build ${GITHUB_RUN_NUMBER}" \
+            --notes "Automated build of DriveCloner.exe from ${GITHUB_SHA:0:7} (merged to main)."
