@@ -151,7 +151,7 @@ namespace DriveCloner
                 ((ComboBox)c).FlatStyle = FlatStyle.Flat;
                 c.BackColor = Cur.Field; c.ForeColor = Cur.Text;
             }
-            else if (c is ListView || c is ListBox || c is NumericUpDown)
+            else if (c is ListView || c is ListBox || c is TreeView || c is NumericUpDown)
             {
                 c.BackColor = Cur.Field; c.ForeColor = Cur.Text;
                 Scrollbars(c);
