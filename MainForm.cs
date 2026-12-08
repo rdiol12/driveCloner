@@ -2946,8 +2946,9 @@ namespace DriveCloner
             btnBkStart.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnBkStart.Click += delegate { StartBackup(); };
 
-            page.Controls.AddRange(new Control[] { l1, cbBkDrive, rbBkImg, rbBkWim, rbBkFiles, lblBkKind, chkBkVerify, chkBkVault, chkBkSkipBad,
+            page.Controls.AddRange(new Control[] { l1, cbBkDrive, rbBkImg, rbBkWim, rbBkFiles, lblBkKind, chkBkVerify, chkBkSkipBad,
                                                    lblBkPart, cbBkPart, chkBkSmall, l2, txtBkFile, btnBkNet, btnBkBrowse, hint, btnBkStart });
+            page.Controls.Add(chkBkVault);
             UpdateBackupMode();
             return page;
         }
