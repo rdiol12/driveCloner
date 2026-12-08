@@ -218,7 +218,21 @@ that is already on a drive. It uses Windows' own tools, in the rescue USB and in
 `DriverPacks` is looked for next to `DriveCloner.exe`, next to the image, and in the root of every
 drive. *Tools → Save this PC's drivers as a driver pack* fills it from a running PC.
 
+## Repairing Windows startup
+
+**Tools → Repair Windows startup** (best from the rescue USB) finds every Windows on every drive,
+checks each disk's EFI or active partition and boot menu, and shows the exact steps before it runs.
+It uses Windows' own tools: `chkdsk /f`, `diskpart` (re-format a damaged EFI partition, or re-create
+a missing one in free space or 300 MB shrunk off Windows, only after you tick a box), `bcdboot` for
+every Windows found (the chosen one becomes the default), `bootsect /nt60 /mbr` on Legacy disks, and
+optionally DISM `/RevertPendingActions` and offline `sfc`. The old boot menu is saved first to
+`DriveCloner-BootBackup` on the Windows drive. The rescue USB build adds the ADK's `bootsect.exe`.
+
 ---
+
+## Virus scan
+
+Tools > **Scan a drive for viruses...** checks a Windows drive while that Windows is not running, so its malware cannot hide or stop the scan. It uses [ClamAV](https://www.clamav.net) (free, GPL; works on the rescue USB) or, on a normal Windows, that PC's own Microsoft Defender. The first time, **Download** fetches ClamAV and its definitions (about 500 MB) into a `DriveCloner-tools` folder on the drive you pick: pick the USB stick and the rescue USB finds it too. Nothing is deleted: found files are listed, and only the ones you tick are moved to `\DriveCloner-Quarantine` on that drive, with a list of where each came from.
 
 ## Backups
 
