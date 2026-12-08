@@ -94,6 +94,11 @@ namespace DriveCloner
             return sb.ToString();
         }
 
+        public static bool IsMachineSid(string sid)
+        {
+            try { SubAuthorities(sid); return true; } catch (ArgumentException) { return false; }
+        }
+
         // The last change recorded in <root>\DriveCloner-SidBackup, as { old SID, new SID }, or null.
         public static string[] LastChange(string root)
         {
@@ -653,7 +658,10 @@ namespace DriveCloner
             Label l1 = new Label(); l1.Text = "Now:"; l1.SetBounds(14, 74, 60, 20);
             TextBox t1 = new TextBox(); t1.ReadOnly = true; t1.Text = current; t1.SetBounds(80, 71, 380, 23);
             Label l2 = new Label(); l2.Text = "New:"; l2.SetBounds(14, 104, 60, 20);
-            TextBox t2 = new TextBox(); t2.ReadOnly = true; t2.Text = proposed; t2.SetBounds(80, 101, 380, 23);
+            TextBox t2 = new TextBox(); t2.Text = proposed; t2.SetBounds(80, 101, 380, 23);
+            Button rnd = new FluentButton(); rnd.Text = "Random"; rnd.SetBounds(468, 99, 78, 27);
+            rnd.Click += delegate { t2.Text = SidChanger.NewSid(current); };
+            Label tip = new Label(); tip.Text = "Random, or type one with as many digits as now."; tip.ForeColor = Theme.Sub; tip.SetBounds(80, 126, 466, 18);
 
             Label lost = new Label();
             lost.Text = "Microsoft does not support changing a SID this way (only Sysprep). What each user loses:\r\n" +
@@ -662,16 +670,24 @@ namespace DriveCloner
                         "Store apps may need a repair. Every file's permissions are rewritten, which takes several minutes.\r\n\r\n" +
                         "The registry is copied to " + root + SidChanger.BackupFolder + " first, and \"Undo\" changes the SID back.";
             lost.ForeColor = Theme.Warn;
-            lost.SetBounds(14, 136, 532, 120);
+            lost.SetBounds(14, 148, 532, 106);
 
             chkSure.Text = "I understand: users lose saved passwords and their PIN.";
-            chkSure.SetBounds(14, 262, 532, 22);
+            chkSure.SetBounds(14, 266, 532, 22);
             chkSure.CheckedChanged += delegate { ok.Enabled = chkSure.Checked; };
 
             ok.Text = "Change SID"; ok.Primary = true; ok.Enabled = false; ok.DialogResult = DialogResult.OK; ok.SetBounds(360, 304, 112, 32);
-            ok.Click += delegate { NewSid = proposed; };
+            ok.Click += delegate
+            {
+                string want = t2.Text.Trim().ToUpperInvariant();
+                string why = !SidChanger.IsMachineSid(want) ? "That is not a machine SID (S-1-5-21-number-number-number)." :
+                             want.Length != current.Length ? "The new SID must have as many digits as the current one (" + (current.Length - 9) + " digits and dashes after S-1-5-21-)." :
+                             string.Equals(want, current, StringComparison.OrdinalIgnoreCase) ? "That is the SID it already has." : null;
+                if (why != null) { MessageBox.Show(this, why, Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); DialogResult = DialogResult.None; return; }
+                NewSid = want;
+            };
             Button cancel = new FluentButton(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(480, 304, 66, 32);
-            Controls.AddRange(new Control[] { what, l1, t1, l2, t2, lost, chkSure, ok, cancel });
+            Controls.AddRange(new Control[] { what, l1, t1, l2, t2, rnd, tip, lost, chkSure, ok, cancel });
 
             if (last != null && string.Equals(last[1], current, StringComparison.OrdinalIgnoreCase))
             {
