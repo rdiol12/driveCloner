@@ -8,7 +8,7 @@
    70,
    137
   ],
-  "wait": 3,
+  "wait": 5,
   "shot": "all-tools"
  },
  {
@@ -16,7 +16,7 @@
    70,
    177
   ],
-  "wait": 3,
+  "wait": 5,
   "shot": "backup"
  },
  {
@@ -24,7 +24,7 @@
    70,
    217
   ],
-  "wait": 3,
+  "wait": 5,
   "shot": "scheduled-backups"
  },
  {
@@ -32,7 +32,7 @@
    70,
    257
   ],
-  "wait": 3,
+  "wait": 5,
   "shot": "restore"
  },
  {
@@ -40,7 +40,7 @@
    70,
    297
   ],
-  "wait": 3,
+  "wait": 5,
   "shot": "copy-drive"
  },
  {
@@ -48,7 +48,7 @@
    70,
    337
   ],
-  "wait": 3,
+  "wait": 5,
   "shot": "image-from-vm"
  },
  {
@@ -56,7 +56,7 @@
    70,
    377
   ],
-  "wait": 3,
+  "wait": 5,
   "shot": "boot-usb"
  },
  {
@@ -64,7 +64,7 @@
    70,
    417
   ],
-  "wait": 3,
+  "wait": 5,
   "shot": "tools"
  },
  {
@@ -72,7 +72,7 @@
    70,
    457
   ],
-  "wait": 3,
+  "wait": 5,
   "shot": "recovery-accounts"
  },
  {
@@ -87,7 +87,7 @@
    90,
    771
   ],
-  "wait": 3,
+  "wait": 5,
   "shot": "home-light"
  },
  {
@@ -95,7 +95,7 @@
    70,
    137
   ],
-  "wait": 3,
+  "wait": 5,
   "shot": "all-tools-light"
  }
 ]

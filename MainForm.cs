@@ -203,7 +203,11 @@ namespace DriveCloner
                 lblPage.Text = tabs.SelectedTab == null ? "" : tabs.SelectedTab.Text;
                 if (tabs.SelectedTab != null && tabs.SelectedTab.Text == ScheduleTitle) RefreshSchedules();
                 if (tabs.SelectedTab != null && tabs.SelectedTab.Text == "Image from a VM" && rbVmHyperV.Checked && !vmsLoaded && job == null)
-                    LoadVms(false);
+                {
+                    // Paint the page first: listing the VMs runs PowerShell and can take a while.
+                    Update();
+                    BeginInvoke((MethodInvoker)delegate { LoadVms(false); });
+                }
             };
 
             bar.SetBounds(12, 344, 660, 22);
@@ -4045,6 +4049,13 @@ namespace DriveCloner
 
             rbVmFile.Text = "A virtual disk file (.vhdx / .vhd) from any VM program";
             rbVmFile.SetBounds(240, 6, 494, 22);
+            if (WinPeBuilder.IsWinPe())
+            {
+                // The rescue USB has no Hyper-V (listing VMs there only hangs on PowerShell): start on the disk-file mode.
+                rbVmHyperV.Checked = false;
+                rbVmFile.Checked = true;
+                rbVmHyperV.Enabled = false;
+            }
 
             cbVm.DropDownStyle = ComboBoxStyle.DropDownList;
             cbVm.SetBounds(12, 32, 600, 24);
