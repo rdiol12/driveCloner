@@ -86,7 +86,7 @@ namespace DriveCloner
             l.Add(Feature(Accounts, "Reset a Windows password", "user", Icons.Red, "click:Reset Offline Password...", "For a Windows that is not running"));
             l.Add(Feature(Accounts, "New machine SID", "user", Icons.Red, "click:New Machine SID...", "Give a cloned Windows its own identity"));
             l.Add(Feature(Accounts, "Smart App Control", "shield", Icons.Blue, "action:sac", "Turn Smart App Control off or on"));
-            l.Add(Feature(Accounts, "Scan for viruses", "shield", Icons.Green, "click:Scan a drive for viruses...", "ClamAV or Defender on a Windows that is not running"));
+            l.Add(Feature(Utilities, "Scan for viruses", "shield", Icons.Green, "click:Scan a drive for viruses...", "ClamAV or Defender on a Windows that is not running"));
             l.Add(Feature(Network, "Connect to Wi-Fi", "wifi3", Icons.Blue, "action:wifi", "Join a wireless network"));
             l.Add(Feature(Network, "Remote access", "ethernet", Icons.Blue, "click:Remote access...", "Let someone help on this PC"));
             l.Add(Feature(Boot, "Make a boot USB", "usb", Icons.Pink, "page:Boot USB (multi-boot)", "Multi-boot USB with Ventoy and this rescue"));
