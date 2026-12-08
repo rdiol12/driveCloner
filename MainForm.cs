@@ -419,12 +419,16 @@ namespace DriveCloner
 
             Label lu = new Label();
             lu.Text = "Universal Restore: inject drivers into an already-restored/cloned Windows so it boots on DIFFERENT hardware " +
-                      "(fixes the \"INACCESSIBLE_BOOT_DEVICE\" blue screen after moving a system to another PC):";
+                      "(INACCESSIBLE_BOOT_DEVICE after a move) - or repair a Windows that no longer starts (boot menu, EFI partition, MBR):";
             lu.SetBounds(12, 210, 722, 36);
             Button btnUniversal = new FluentButton();
             btnUniversal.Text = "Make Windows bootable on new hardware...";
             btnUniversal.SetBounds(12, 250, 300, 30);
             btnUniversal.Click += delegate { InjectDriversIntoWindows(); };
+            Button btnBootRepair = new FluentButton();
+            btnBootRepair.Text = "Repair Windows startup...";
+            btnBootRepair.SetBounds(320, 250, 220, 30);
+            btnBootRepair.Click += delegate { StartBootRepair(); };
 
             Label sep3 = new Label(); sep3.BorderStyle = BorderStyle.Fixed3D; sep3.SetBounds(12, 296, 722, 2);
             sep3.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -507,7 +511,7 @@ namespace DriveCloner
             Label padBottom = new Label(); padBottom.SetBounds(12, 664, 10, 10);
 
             page.AutoScroll = true;
-            page.Controls.AddRange(new Control[] { lc, btnCvConvert, sep, lv, btnVfCreate, btnVfVerify, sep2, lu, btnUniversal,
+            page.Controls.AddRange(new Control[] { lc, btnCvConvert, sep, lv, btnVfCreate, btnVfVerify, sep2, lu, btnUniversal, btnBootRepair,
                 sep3, lb, cboBootDisk, btnBootRefresh, btnToUefi, btnToLegacy, sep4, lw, btnWimToVhdx,
                 sep5, ld, btnDeploy, btnPack, btnLibrary, btnInventory, btnReports, btnUnlock, padBottom });
             return page;
