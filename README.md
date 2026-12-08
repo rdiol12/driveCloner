@@ -182,6 +182,17 @@ Notes: the screen password uses only its first 8 characters (a VNC limit), and t
 stored on the USB stick, so use one just for this. Optional: put SSH public keys in
 `remote-tools\authorized_keys` to log in with a key. Use it on a network you trust: VNC itself is not
 encrypted (SSH is). Not added to ARM64 images built without x64 emulation.
+## New machine SID (without Sysprep)
+
+**Recovery & Accounts > New Machine SID...** gives a cloned Windows its own machine SID while it is not
+running (boot the rescue USB). Since the 2025 updates, PCs with the same SID can't sign in to each other.
+It works like the old NewSID: the SID is rewritten in the registry (SAM, SECURITY, SYSTEM, SOFTWARE, every
+user's hives, keys named after the SID) and in the permissions of every file, so programs, accounts, the
+computer name and the domain stay as they are. Not supported by Microsoft. Each user loses saved passwords
+(Credential Manager, browser logins, EFS) and the Windows Hello PIN. The registry is copied to
+`DriveCloner-SidBackup` on that drive first, and the dialog offers **Undo**. A Windows that is hibernated
+or was shut down with Fast Startup is refused.
+
 ## Restoring single files and folders
 
 On the *Restore a backup* page pick the backup and press **Restore files...**. The backup is opened
