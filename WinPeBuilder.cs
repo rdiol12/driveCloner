@@ -706,6 +706,15 @@ namespace DriveCloner
             }
         }
 
+        // Compares the numeric file versions. The FileVersion STRING is not enough: wlanutil.dll carries the same string
+        // in the original (10.0.26100.1) and the patched (10.0.26100.9444) copy, so a string compare never replaced it.
+        private static bool SameFileVersion(string a, string b)
+        {
+            FileVersionInfo x = FileVersionInfo.GetVersionInfo(a), y = FileVersionInfo.GetVersionInfo(b);
+            return x.FileMajorPart == y.FileMajorPart && x.FileMinorPart == y.FileMinorPart &&
+                   x.FileBuildPart == y.FileBuildPart && x.FilePrivatePart == y.FilePrivatePart;
+        }
+
         // All registry work of the graft. Source and destination keys are HKLM-relative (live hive or loaded offline hive).
         private static void GraftWifiRegistry(Job job, string srcSys, string srcSw, string dCs, string dSw, string dSys32)
         {
@@ -1039,7 +1048,7 @@ namespace DriveCloner
                     if (!File.Exists(from) || !File.Exists(to)) continue;
                     try
                     {
-                        if (FileVersionInfo.GetVersionInfo(from).FileVersion == FileVersionInfo.GetVersionInfo(to).FileVersion) continue;
+                        if (SameFileVersion(from, to)) continue;
                         // WinPE's system files belong to TrustedInstaller: take ownership so the copy is allowed.
                         Proc.Run(Path.Combine(Environment.SystemDirectory, "takeown.exe"), "/f \"" + to + "\" /a", null, null, new StringBuilder());
                         Proc.Run(Path.Combine(Environment.SystemDirectory, "icacls.exe"), "\"" + to + "\" /grant *S-1-5-32-544:F", null, null, new StringBuilder());
@@ -1048,7 +1057,7 @@ namespace DriveCloner
                         // image silently keeps the OLD content. Remove the link first, then copy, then check the result.
                         File.Delete(to);
                         File.Copy(from, to, true);
-                        if (FileVersionInfo.GetVersionInfo(from).FileVersion != FileVersionInfo.GetVersionInfo(to).FileVersion)
+                        if (!SameFileVersion(from, to))
                             throw new IOException("the image still has the old version");
                         files++;
                         job.Log("  replaced " + f + " with the WLAN source's copy (keeps the WiFi set one build).");
