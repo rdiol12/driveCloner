@@ -20,7 +20,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace DriveCloner
 {
-    internal sealed class MainForm : Form
+    internal sealed partial class MainForm : Form
     {
         private readonly PagedTabs tabs = new PagedTabs();   // no tab strip: the left menu (nav) switches pages
         private readonly NavPanel nav = new NavPanel();
@@ -50,6 +50,7 @@ namespace DriveCloner
         private readonly Label lblBkPart = new Label();
         private readonly ComboBox cbBkPart = new FluentCombo();
         private readonly CheckBox chkBkVerify = new FluentCheck();
+        private readonly CheckBox chkBkVault = new FluentCheck();   // exact copy into an encrypted restic vault (MainFormVault.cs)
         private readonly CheckBox chkBkSkipBad = new FluentCheck();
         private readonly CheckBox chkBkSmall = new FluentCheck();
         private readonly TextBox txtBkFile = new TextBox();
@@ -2897,7 +2898,12 @@ namespace DriveCloner
 
             chkBkVerify.Text = "Check the file afterwards (recommended)";
             chkBkVerify.Checked = true;
-            chkBkVerify.SetBounds(12, 118, 722, 22);
+            chkBkVerify.SetBounds(12, 118, 330, 22);
+
+            chkBkVault.Text = "Encrypt with a password, only store what changed (vault)";
+            chkBkVault.SetBounds(350, 118, 384, 22);
+            chkBkVault.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            chkBkVault.CheckedChanged += delegate { UpdateBackupMode(); };
 
             chkBkSkipBad.Text = "Keep going if the drive has unreadable sectors (they become zeros in the file)";
             chkBkSkipBad.SetBounds(12, 142, 722, 22);
@@ -2940,7 +2946,7 @@ namespace DriveCloner
             btnBkStart.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnBkStart.Click += delegate { StartBackup(); };
 
-            page.Controls.AddRange(new Control[] { l1, cbBkDrive, rbBkImg, rbBkWim, rbBkFiles, lblBkKind, chkBkVerify, chkBkSkipBad,
+            page.Controls.AddRange(new Control[] { l1, cbBkDrive, rbBkImg, rbBkWim, rbBkFiles, lblBkKind, chkBkVerify, chkBkVault, chkBkSkipBad,
                                                    lblBkPart, cbBkPart, chkBkSmall, l2, txtBkFile, btnBkNet, btnBkBrowse, hint, btnBkStart });
             UpdateBackupMode();
             return page;
@@ -5481,6 +5487,8 @@ namespace DriveCloner
             bool img = rbBkImg.Checked, wim = rbBkWim.Checked, files = rbBkFiles.Checked;
             lblBkKind.Text = img ? ImgExplained : (wim ? WimExplained : FilesExplained);
             chkBkVerify.Visible = img;
+            chkBkVault.Visible = img;
+            if (img && chkBkVault.Checked) lblBkKind.Text = VaultExplained;
             chkBkSkipBad.Visible = img;
             lblBkPart.Visible = wim || files;
             cbBkPart.Visible = wim || files;
@@ -5565,6 +5573,14 @@ namespace DriveCloner
             string current = txtBkFile.Text.Trim();
             DiskInfo d = cbBkDrive.SelectedItem as DiskInfo;
             string ext = rbBkFiles.Checked ? "" : (rbBkWim.Checked ? ".wim" : (d != null ? Vhd.ExtensionFor(d) : ".vhd"));
+            if (rbBkImg.Checked && chkBkVault.Checked)
+            {
+                if (current.Length > 0 && current != bkSuggested && !Path.HasExtension(current)) return;   // a folder the user chose
+                string vf = d == null ? null : SuggestedFolder(d);
+                bkSuggested = vf == null ? "" : VaultFolderFor(vf);
+                txtBkFile.Text = bkSuggested;
+                return;
+            }
             if (current.Length > 0 && current != bkSuggested)
             {
                 try
@@ -5624,6 +5640,20 @@ namespace DriveCloner
 
         private void BrowseBackup()
         {
+            if (rbBkImg.Checked && chkBkVault.Checked)
+            {
+                using (FolderBrowserDialog fb = new FolderBrowserDialog())
+                {
+                    fb.Description = "Choose the vault folder - an existing DriveCloner vault, or where to create a new one";
+                    fb.ShowNewFolderButton = true;
+                    if (fb.ShowDialog(this) != DialogResult.OK) return;
+                    string pickedVault = fb.SelectedPath;
+                    bool empty = true;
+                    try { empty = Directory.GetFileSystemEntries(pickedVault).Length == 0; } catch (Exception) { }
+                    txtBkFile.Text = Restic.IsRepo(pickedVault) || empty ? pickedVault : VaultFolderFor(pickedVault);
+                }
+                return;
+            }
             if (rbBkFiles.Checked)
             {
                 using (FolderBrowserDialog fb = new FolderBrowserDialog())
@@ -5734,6 +5764,11 @@ namespace DriveCloner
             {
                 txtBkFile.Text = path;
                 StartCopyFiles(disk, path);
+                return;
+            }
+            if (img && chkBkVault.Checked)
+            {
+                StartVaultBackup(disk, path, chkBkVerify.Checked, chkBkSkipBad.Checked);
                 return;
             }
             if (Path.GetExtension(path).Length == 0) path += img ? Vhd.ExtensionFor(disk) : ".wim";
@@ -6034,6 +6069,9 @@ namespace DriveCloner
             chkRsOption.Text = wim ? "This is for an old PC without UEFI (legacy BIOS / MBR)" : "Check the drive afterwards (recommended)";
             if (path.Length == 0)
                 lblRsKind.Text = "Choose a backup with Browse... - an exact drive copy (.vhd or .img) or a Windows image (.wim).";
+            else if (Restic.RepoFromPick(path) != null)
+                lblRsKind.Text = "Encrypted vault: press Restore, type its password and pick which dated backup to put back. The drive " +
+                                 "becomes identical to the one that was backed up; it must be at least as big.";
             else if (wim)
                 lblRsKind.Text = "Windows image (.wim): the drive is partitioned, Windows is unpacked onto it and it is made bootable. " +
                                  "Any drive with enough room will do.";
@@ -6100,7 +6138,8 @@ namespace DriveCloner
             using (OpenFileDialog dlg = Dlg.Open())
             {
                 dlg.Title = "Choose the backup to restore";
-                dlg.Filter = "Backups (*.vhd;*.img;*.wim;*.esd)|*.vhd;*.img;*.wim;*.esd|" +
+                dlg.Filter = "Backups (*.vhd;*.img;*.wim;*.esd;vault config)|*.vhd;*.img;*.wim;*.esd;config|" +
+                             "Encrypted vaults (the vault folder's \"config\" file)|config|" +
                              "Exact drive copies (*.vhd;*.img;*.dd;*.raw;*.bin)|*.vhd;*.img;*.dd;*.raw;*.bin|" +
                              "Windows images (*.wim;*.esd)|*.wim;*.esd|All files (*.*)|*.*";
                 string start = RestoreStartFolder();
@@ -6124,6 +6163,14 @@ namespace DriveCloner
         {
             string path = RestorePath();
             if (path.Length == 0) { Info("Choose the backup file first (Browse...)."); return; }
+            string vault = Restic.RepoFromPick(path);
+            if (vault != null)
+            {
+                DiskInfo vdisk = cbRsDrive.SelectedItem as DiskInfo;
+                if (vdisk == null) { Info("Pick the drive to restore onto."); return; }
+                StartVaultRestore(vault, vdisk, chkRsOption.Checked);
+                return;
+            }
             if (!File.Exists(path)) { Info("That file was not found."); return; }
             DiskInfo disk = cbRsDrive.SelectedItem as DiskInfo;
             if (disk == null) { Info("Pick the drive to restore onto."); return; }
@@ -6410,6 +6457,7 @@ namespace DriveCloner
         {
             string path = RestorePath();
             if (path.Length == 0) { Info("Choose the backup file first (Browse...)."); return; }
+            if (Restic.RepoFromPick(path) != null) { Info("Copying single files out of an encrypted vault is not supported yet - restore the whole backup onto a spare drive, then copy from it."); return; }
             if (!File.Exists(path)) { Info("That file was not found."); return; }
 
             if (IsWimFile(path))
@@ -6553,6 +6601,7 @@ namespace DriveCloner
         {
             string path = RestorePath();
             if (path.Length == 0) { Info("Choose the backup file first (Browse...)."); return; }
+            if (Restic.RepoFromPick(path) != null) { StartVaultCheck(Restic.RepoFromPick(path)); return; }
             if (!File.Exists(path)) { Info("That file was not found."); return; }
             if (openedChild != null || openedMount != null) { Info("Press \"Close opened backup\" first."); return; }
             if (IsWimFile(path))
