@@ -2,9 +2,17 @@ name: Build and publish DriveCloner.exe
 
 # Builds DriveCloner.exe with the in-box .NET Framework C# compiler (same as Build.cmd) on every push to
 # main - i.e. every merge - and publishes the exe as a GitHub Release. Also runnable on demand.
+# A second job builds the experimental ARM64 rescue image (DriveClonerPE-arm64.iso) with build-winpe.cmd
+# and adds it to the same Release. Pull requests that touch the build scripts run both jobs as a check
+# (nothing is published).
 on:
   push:
     branches: [main]
+  pull_request:
+    paths:
+      - build-winpe.cmd
+      - Build.cmd
+      - .github/workflows/build.yml
   workflow_dispatch:
 
 permissions:
@@ -17,6 +25,8 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -35,22 +45,71 @@ jobs:
             *.cs
           if errorlevel 1 (echo Build failed. & exit /b 1)
           echo Built DriveCloner.exe
+          rem x64-only exe: the ARM64 rescue image falls back to it (under x64 emulation) if the normal exe cannot start.
+          "%CSC%" /nologo /target:winexe /optimize+ /platform:x64 %ICON% /win32manifest:app.manifest /out:DriveCloner-x64.exe ^
+            /r:System.Management.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
+            /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.ServiceProcess.dll ^
+            *.cs
+          if errorlevel 1 (echo x64 build failed. & exit /b 1)
+          echo Built DriveCloner-x64.exe
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
           name: DriveCloner
-          path: DriveCloner.exe
+          path: |
+            DriveCloner.exe
+            DriveCloner-x64.exe
           if-no-files-found: error
 
       - name: Publish Release (push to main only)
+        id: tag
         if: github.event_name == 'push'
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           tag="build-$(date -u +%Y%m%d)-${GITHUB_RUN_NUMBER}"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           gh release create "$tag" DriveCloner.exe \
             --target "$GITHUB_SHA" \
             --title "DriveCloner build ${GITHUB_RUN_NUMBER}" \
             --notes "Automated build of DriveCloner.exe from ${GITHUB_SHA:0:7} (merged to main)."
+
+  # Experimental ARM64 rescue image for Windows-on-ARM laptops. Installs the Windows ADK + WinPE add-on on the
+  # runner (a few GB), so it takes a while. A failure here does not affect the DriveCloner.exe Release above.
+  arm64-iso:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Download the built exes
+        uses: actions/download-artifact@v4
+        with:
+          name: DriveCloner
+
+      - name: Build DriveClonerPE-arm64.iso
+        shell: cmd
+        run: |
+          call build-winpe.cmd arm64 < nul
+          if errorlevel 1 (echo ARM64 rescue image build failed. & exit /b 1)
+          if not exist DriveClonerPE-arm64.iso (echo DriveClonerPE-arm64.iso was not created. & exit /b 1)
+          dir DriveClonerPE-arm64.iso
+
+      - name: Upload the ISO as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DriveClonerPE-arm64
+          path: DriveClonerPE-arm64.iso
+          if-no-files-found: error
+
+      - name: Add the ISO to the Release (push to main only)
+        if: github.event_name == 'push' && needs.build.outputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: gh release upload "$TAG" DriveClonerPE-arm64.iso DriveCloner-x64.exe --clobber
