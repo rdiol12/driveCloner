@@ -86,11 +86,13 @@ namespace DriveCloner
             l.Add(Feature(Accounts, "Reset a Windows password", "user", Icons.Red, "click:Reset Offline Password...", "For a Windows that is not running"));
             l.Add(Feature(Accounts, "New machine SID", "user", Icons.Red, "click:New Machine SID...", "Give a cloned Windows its own identity"));
             l.Add(Feature(Accounts, "Smart App Control", "shield", Icons.Blue, "action:sac", "Turn Smart App Control off or on"));
+            l.Add(Feature(Accounts, "Scan for viruses", "shield", Icons.Green, "click:Scan a drive for viruses...", "ClamAV or Defender on a Windows that is not running"));
             l.Add(Feature(Network, "Connect to Wi-Fi", "wifi3", Icons.Blue, "action:wifi", "Join a wireless network"));
             l.Add(Feature(Network, "Remote access", "ethernet", Icons.Blue, "click:Remote access...", "Let someone help on this PC"));
             l.Add(Feature(Boot, "Make a boot USB", "usb", Icons.Pink, "page:Boot USB (multi-boot)", "Multi-boot USB with Ventoy and this rescue"));
             l.Add(Feature(Boot, "Boot on new hardware", "usb", Icons.Pink, "click:Make Windows bootable on new hardware...", "Fix a restored Windows for another PC"));
             l.Add(Feature(Boot, "Repair Legacy (MBR) boot", "usb", Icons.Pink, "click:Set / repair Legacy (MBR) boot...", "Rewrite the boot code of an MBR disk"));
+            l.Add(Feature(Boot, "Repair Windows startup", "usb", Icons.Pink, "click:Repair Windows startup...", "Fix a Windows that no longer starts"));
             l.Add(Feature(Boot, "Restore WIM to a VHDX", "vm", Icons.Teal, "click:Restore WIM to a bootable VHDX (for a VM)...", "Boot a backup in a VM"));
             l.Add(Feature(Drivers, "Load network drivers", "ethernet", Icons.Teal, "action:loaddrivers", "Borrow this PC's network drivers"));
             l.Add(Feature(Utilities, "Other DriveCloner tools", "tools", Icons.Slate, "page:Tools", "Checksums, conversions and more"));
