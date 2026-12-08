@@ -125,6 +125,8 @@ if not exist "%MNT%\DriveCloner" mkdir "%MNT%\DriveCloner"
 copy /y "%APP%" "%MNT%\DriveCloner\" >nul
 rem  restic.exe (encrypted vault backups), when it is next to this script, so vaults work offline on the USB.
 if exist "%HERE%restic.exe" copy /y "%HERE%restic.exe" "%MNT%\DriveCloner\" >nul
+rem  smartctl.exe + drivedb.h (disk health, smartmontools GPL-2.0) when they are next to this script.
+for %%F in (smartctl.exe drivedb.h smartctl-NOTICE.txt) do if exist "%HERE%%%F" copy /y "%HERE%%%F" "%MNT%\DriveCloner\" >nul
 
 > "%MNT%\Windows\System32\startnet.cmd" echo wpeinit
 >> "%MNT%\Windows\System32\startnet.cmd" echo start "DriveCloner" /wait "%%SystemDrive%%\DriveCloner\DriveCloner.exe"

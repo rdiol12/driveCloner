@@ -43,6 +43,9 @@ If,ExistDir,%Target_Prog%\%ProgramFolder%,DirDeleteQ,%Target_Prog%\%ProgramFolde
 DirMake,%Target_Prog%\%ProgramFolder%
 FileCopy,%Source%\%ProgramExe%,%Target_Prog%\%ProgramFolder%
 If,ExistFile,%Source%\chntpw.exe,FileCopy,%Source%\chntpw.exe,%Target_Prog%\%ProgramFolder%
+If,ExistFile,%Source%\smartctl.exe,FileCopy,%Source%\smartctl.exe,%Target_Prog%\%ProgramFolder%
+If,ExistFile,%Source%\drivedb.h,FileCopy,%Source%\drivedb.h,%Target_Prog%\%ProgramFolder%
+If,ExistFile,%Source%\smartctl-NOTICE.txt,FileCopy,%Source%\smartctl-NOTICE.txt,%Target_Prog%\%ProgramFolder%
 If,%NetDrivers_CheckBox%,Equal,True,If,ExistDir,%Source%\net-drivers,DirCopy,%Source%\net-drivers,%Target_Prog%\%ProgramFolder%
 //--
 Run,%ScriptFile%,Add_Shortcuts

@@ -268,6 +268,19 @@ batch file use `start /wait "" DriveCloner.exe /backup ...` so the script waits 
 
 ---
 
+## Disk health
+
+*Tools → Disk health* shows what a drive reports about itself (SMART): a Good / Caution / Bad verdict,
+temperature, hours powered on, SSD life left, and the sector and error counters that predict a dying
+drive. Before a drive copy or a backup the same check runs on the drives involved. A failing source
+gets a warning and the "keep going past unreadable sectors" option. *Surface scan* reads every sector
+(it writes nothing) and lists the unreadable ones.
+
+It uses `smartctl` from [smartmontools](https://www.smartmontools.org) (GPL-2.0). When it is not next to
+`DriveCloner.exe`, the official 7.5 installer is downloaded once, checked against its SHA-256, and only
+`smartctl.exe` + `drivedb.h` are unpacked. The rescue USB builders copy them along with a notice that
+says where the source is. Without smartctl, Windows' own storage health is used, with fewer details.
+
 ## Releases
 
 Every merge to `main` triggers a GitHub Actions workflow

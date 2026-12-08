@@ -504,12 +504,16 @@ namespace DriveCloner
             btnUnlock.Text = "Unlock a BitLocker drive...";
             btnUnlock.SetBounds(398, 632, 200, 30);
             btnUnlock.Click += delegate { UnlockBitLocker(); };
+            Button btnHealth = new FluentButton();
+            btnHealth.Text = "Disk health...";
+            btnHealth.SetBounds(606, 632, 128, 30);
+            btnHealth.Click += delegate { OpenDiskHealth(-1); };
             Label padBottom = new Label(); padBottom.SetBounds(12, 664, 10, 10);
 
             page.AutoScroll = true;
             page.Controls.AddRange(new Control[] { lc, btnCvConvert, sep, lv, btnVfCreate, btnVfVerify, sep2, lu, btnUniversal,
                 sep3, lb, cboBootDisk, btnBootRefresh, btnToUefi, btnToLegacy, sep4, lw, btnWimToVhdx,
-                sep5, ld, btnDeploy, btnPack, btnLibrary, btnInventory, btnReports, btnUnlock, padBottom });
+                sep5, ld, btnDeploy, btnPack, btnLibrary, btnInventory, btnReports, btnUnlock, btnHealth, padBottom });
             return page;
         }
 
@@ -5103,6 +5107,7 @@ namespace DriveCloner
                       "and programs that were in the middle of saving recover the way they do after a power cut."
                     : "");
             if (!DiskGate.Confirm(this, dst, "Disk " + dst.Number + " will be completely erased.", details, null)) return;
+            if (!HealthGate(src, dst, chkSkipBad)) return;   // failing source / target? (DiskHealthForm.cs)
 
             bool verify = chkVerify.Checked;
             bool skipBad = chkSkipBad.Checked;
@@ -5952,6 +5957,7 @@ namespace DriveCloner
             DiskInfo disk = cbBkDrive.SelectedItem as DiskInfo;
             if (disk == null) { Info("Pick the drive to back up first."); return; }
             bool img = rbBkImg.Checked;
+            if (!HealthGate(disk, null, img ? chkBkSkipBad : null)) return;   // failing drive? (DiskHealthForm.cs)
             string path = txtBkFile.Text.Trim().Trim('"');
             if (path.Length == 0)
             {
