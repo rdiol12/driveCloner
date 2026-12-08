@@ -11,7 +11,7 @@ namespace DriveCloner
     internal sealed class HomeView : Control, IThemed
     {
         private sealed class Tile { public string Icon, Title, Sub, Page; public Color Color; public Rectangle Bounds; }
-        private sealed class Seg { public double Share; public Color Color; public double UsedShare = -1; }
+        private sealed class Seg { public double Share; public int Index = -2; public double UsedShare = -1; }   // Index: -2 unallocated, -1 system
         private sealed class DiskRow { public string Title = "", Legend = ""; public List<Seg> Segs = new List<Seg>(); }
 
         private readonly List<Tile> tiles = new List<Tile>();
@@ -22,7 +22,14 @@ namespace DriveCloner
         public event Action<string> Navigate;   // argument: the page's title
         public Action OpenNetwork;
 
-        private static readonly Color[] PartColors = { Icons.Blue, Icons.Green, Icons.Purple, Icons.Orange, Icons.Teal, Icons.Pink };
+        // Partitions in shades of the accent colour (like Settings > Storage), system partitions in grey.
+        private static Color PartColor(int n)
+        {
+            Color a = Theme.Cur.Accent, w = Theme.IsDark ? Color.Black : Color.White;
+            float k = (n % 3) * 0.28f;
+            return Color.FromArgb(255, (int)(a.R + (w.R - a.R) * k), (int)(a.G + (w.G - a.G) * k), (int)(a.B + (w.B - a.B) * k));
+        }
+        private static Color SystemPart { get { return Theme.IsDark ? Color.FromArgb(120, 120, 120) : Color.FromArgb(150, 150, 150); } }
 
         public HomeView()
         {
@@ -38,8 +45,8 @@ namespace DriveCloner
         private void OnNetChanged(object sender, EventArgs e) { Invalidate(); }
         public void ThemeChanged() { Invalidate(); }
 
-        private Font Bold { get { if (bold == null) bold = new Font(Font, FontStyle.Bold); return bold; } }
-        private Font Big { get { if (big == null) big = new Font(Font.FontFamily, Font.SizeInPoints + 2f, FontStyle.Bold); return big; } }
+        private Font Bold { get { if (bold == null) bold = Theme.Semibold(Font); return bold; } }
+        private Font Big { get { if (big == null) big = Theme.Semibold(Font, Font.SizeInPoints + 2f); return big; } }
         protected override void OnFontChanged(EventArgs e)
         {
             if (bold != null) { bold.Dispose(); bold = null; }
@@ -67,7 +74,7 @@ namespace DriveCloner
                 {
                     Seg s = new Seg();
                     s.Share = Math.Max(0, p.Size) / total; covered += s.Share;
-                    s.Color = p.Letter == '\0' ? Icons.Slate : PartColors[n++ % PartColors.Length];
+                    s.Index = p.Letter == '\0' ? -1 : n++;
                     if (p.Letter != '\0')
                     {
                         string text = p.Letter + ":" + (p.Label.Length > 0 ? " " + p.Label : "");
@@ -85,14 +92,14 @@ namespace DriveCloner
                     }
                     r.Segs.Add(s);
                 }
-                if (covered < 0.995) r.Segs.Add(new Seg { Share = 1.0 - covered, Color = Color.Empty });   // unallocated
+                if (covered < 0.995) r.Segs.Add(new Seg { Share = 1.0 - covered });   // unallocated
                 r.Legend = legend.Count > 0 ? string.Join("     ", legend.ToArray())
                          : d.Parts.Count == 0 ? "Blank - no partitions" : d.Parts.Count + " partition(s), none with a drive letter";
                 if (d.HostsWindows) r.Legend += "     (this Windows)";
                 rows.Add(r);
             }
-            moreDisks = Math.Max(0, rows.Count - 3);
-            if (rows.Count > 3) rows.RemoveRange(3, rows.Count - 3);
+            moreDisks = Math.Max(0, rows.Count - 8);
+            if (rows.Count > 8) rows.RemoveRange(8, rows.Count - 8);
             disks = rows;
             Invalidate();
         }
@@ -139,15 +146,15 @@ namespace DriveCloner
             g.Clear(Parent != null ? Parent.BackColor : t.Page);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             LayoutTiles();
-            int rad = Theme.S(8);
+            int rad = Theme.S(6);
 
             for (int i = 0; i < tiles.Count; i++)
             {
                 Tile tl = tiles[i];
-                Theme.Card(g, tl.Bounds, rad, hover == i ? t.CtlHover : t.Card, hover == i ? t.Accent : t.Line);
+                Theme.Card(g, tl.Bounds, rad, hover == i ? t.CtlHover : t.Card, t.Line);
                 int ic = Theme.S(40);
                 RectangleF box = new RectangleF(tl.Bounds.X + Theme.S(12), tl.Bounds.Y + Theme.S(12), ic, ic);
-                Icons.Tile(g, tl.Icon, tl.Color, box, Theme.S(10));
+                Icons.Tile(g, tl.Icon, tl.Color, box, Theme.S(6));
                 int tx = (int)box.Right + Theme.S(10), tw = tl.Bounds.Right - tx - Theme.S(8);
                 Theme.Write(g, tl.Title, Big, t.Text, new Rectangle(tx, tl.Bounds.Y + Theme.S(10), tw, Theme.S(24)), false);
                 Theme.Write(g, tl.Sub, Font, t.Sub, new Rectangle(tx, tl.Bounds.Y + Theme.S(36), tw, Theme.S(44)), true);
@@ -158,14 +165,17 @@ namespace DriveCloner
             Theme.Card(g, dc, rad, t.Card, t.Line);
             int ix = dc.X + Theme.S(14), iw = dc.Width - Theme.S(28);
             Theme.Write(g, "Drives", Bold, t.Text, new Rectangle(ix, dc.Y + Theme.S(8), iw, Theme.S(20)), false);
-            if (moreDisks > 0)
-                TextRenderer.DrawText(g, "+" + moreDisks + " more on the task pages", Font, new Rectangle(ix, dc.Y + Theme.S(8), iw, Theme.S(20)), t.Sub,
+            int rowH = Theme.S(58), y = dc.Y + Theme.S(32);
+            int fits = Math.Max(1, (dc.Bottom - y) / rowH), hidden = moreDisks + Math.Max(0, disks.Count - fits);
+            if (hidden > 0)
+                TextRenderer.DrawText(g, "+" + hidden + " more on the task pages", Font, new Rectangle(ix, dc.Y + Theme.S(8), iw, Theme.S(20)), t.Sub,
                                       TextFormatFlags.Right | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-            int rowH = Math.Max(Theme.S(48), Math.Min(Theme.S(58), (dc.Height - Theme.S(34)) / 3)), y = dc.Y + Theme.S(32);
+            int drawn = 0;
             if (disks.Count == 0)
                 Theme.Write(g, "No drives found yet. Plug one in and it shows up here.", Font, t.Sub, new Rectangle(ix, y, iw, Theme.S(20)), false);
             foreach (DiskRow r in disks)
             {
+                if (drawn++ >= fits) break;
                 Theme.Write(g, r.Title, Font, t.Text, new Rectangle(ix, y, iw, Theme.S(18)), false);
                 RectangleF bar = new RectangleF(ix, y + Theme.S(20), iw, Theme.S(12));
                 Region old = g.Clip;
@@ -182,14 +192,15 @@ namespace DriveCloner
                     {
                         float w = s.Share * bar.Width < minW ? minW : (float)(s.Share / Math.Max(1e-9, shareSum) * room);
                         RectangleF sr = new RectangleF(x, bar.Y, Math.Max(1, w - gapW), bar.Height);
-                        if (!s.Color.IsEmpty)
+                        if (s.Index > -2)
                         {
+                            Color sc = s.Index == -1 ? SystemPart : PartColor(s.Index);
                             if (s.UsedShare >= 0)
                             {
-                                using (SolidBrush b = new SolidBrush(Color.FromArgb(70, s.Color))) g.FillRectangle(b, sr);
-                                using (SolidBrush b = new SolidBrush(s.Color)) g.FillRectangle(b, sr.X, sr.Y, (float)(sr.Width * Math.Min(1.0, s.UsedShare)), sr.Height);
+                                using (SolidBrush b = new SolidBrush(Color.FromArgb(Theme.IsDark ? 90 : 60, sc))) g.FillRectangle(b, sr);
+                                using (SolidBrush b = new SolidBrush(sc)) g.FillRectangle(b, sr.X, sr.Y, (float)(sr.Width * Math.Min(1.0, s.UsedShare)), sr.Height);
                             }
-                            else using (SolidBrush b = new SolidBrush(s.Color)) g.FillRectangle(b, sr);
+                            else using (SolidBrush b = new SolidBrush(sc)) g.FillRectangle(b, sr);
                         }
                         x += w;
                     }
@@ -202,22 +213,22 @@ namespace DriveCloner
             // ---- network ----
             Rectangle nc = NetCard;
             NetSnapshot net = NetMonitor.Current;
-            Theme.Card(g, nc, rad, hover == 4 ? t.CtlHover : t.Card, hover == 4 ? t.Accent : t.Line);
+            Theme.Card(g, nc, rad, hover == 4 ? t.CtlHover : t.Card, t.Line);
             int nx = nc.X + Theme.S(14), nw = nc.Width - Theme.S(28);
             Theme.Write(g, "Network", Bold, t.Text, new Rectangle(nx, nc.Y + Theme.S(8), nw, Theme.S(20)), false);
             bool ok = net.State == NetState.Wired || net.State == NetState.Wifi;
             int cs = Theme.S(40);
             RectangleF circle = new RectangleF(nx, nc.Y + Theme.S(34), cs, cs);
             Color cfill = ok ? Icons.Blue : Icons.Slate;
-            using (SolidBrush b = new SolidBrush(cfill)) g.FillEllipse(b, circle);
+            Theme.FillRound(g, Color.FromArgb(Theme.IsDark ? 46 : 28, cfill), circle, Theme.S(6));
             RectangleF glyph = RectangleF.Inflate(circle, -cs * 0.24f, -cs * 0.24f);
-            Icons.Draw(g, net.Icon, glyph, Color.White, Color.FromArgb(110, 255, 255, 255));
+            Icons.Draw(g, net.Icon, glyph, Icons.Ink(cfill), Color.FromArgb(70, Icons.Ink(cfill)));
             if (net.Badge != '\0') Icons.Badge(g, new RectangleF(circle.Right - cs * 0.6f, circle.Bottom - cs * 0.6f, cs * 0.6f, cs * 0.6f), net.Badge, net.Badge == '!' ? t.Warn : t.Bad, hover == 4 ? t.CtlHover : t.Card);
             int tx2 = (int)circle.Right + Theme.S(10), tw2 = nc.Right - tx2 - Theme.S(10);
             Theme.Write(g, net.Title, Big, t.Text, new Rectangle(tx2, nc.Y + Theme.S(33), tw2, Theme.S(22)), false);
             string stateLine = net.State == NetState.Wired ? "Connected by cable" : net.State == NetState.Wifi ? "Connected by Wi-Fi"
                              : net.Primary != null ? net.Primary.StateText : "Driver missing";
-            Theme.Write(g, stateLine, Bold, ok ? t.Ok : net.Badge == '!' ? t.Warn : t.Bad, new Rectangle(tx2, nc.Y + Theme.S(55), tw2, Theme.S(18)), false);
+            Theme.Write(g, stateLine, Font, ok ? t.Sub : net.Badge == '!' ? t.Warn : t.Bad, new Rectangle(tx2, nc.Y + Theme.S(55), tw2, Theme.S(18)), false);
 
             int ry = nc.Y + Theme.S(84), rh = Theme.S(20);
             if (ok)

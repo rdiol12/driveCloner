@@ -170,7 +170,7 @@ namespace DriveCloner
         {
             base.OnPaint(e);
             e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
-            Icons.Tile(e.Graphics, "ethernet", Icons.Blue, new RectangleF(20, 20, 50, 50), 10);
+            Icons.Tile(e.Graphics, "remote", Icons.Blue, new RectangleF(20, 20, 50, 50), 10);
         }
 
         protected override void Dispose(bool disposing)
