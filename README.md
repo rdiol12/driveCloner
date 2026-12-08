@@ -45,6 +45,31 @@ silently the first time (a couple of GB) and reused afterwards. ~8 GB free is re
 Then copy `DriveClonerPE.iso` onto your Ventoy drive and boot it — DriveCloner starts automatically
 (close it to drop to a command prompt).
 
+### ARM laptops (experimental)
+
+Windows-on-ARM laptops (Snapdragon HP, Lenovo, Surface ...) cannot boot the normal x64 rescue image.
+In normal Windows on such a laptop `DriveCloner.exe` runs as it is. For the rescue USB, build a
+separate ARM64 image from the command line (on any PC, x64 is fine):
+
+```
+build-winpe.cmd arm64
+```
+
+This produces `DriveClonerPE-arm64.iso`. **It has not been tested on real ARM hardware yet.**
+
+- **ADK:** needs a recent Windows ADK + WinPE add-on (10.1.26100.2454 or later). Older ones lack
+  the `WinPE-x64-Support` component (x64 emulation inside ARM64 WinPE); the script warns and builds
+  without it.
+- **Drivers:** ARM laptops need their maker's **ARM64** drivers for the disk, network and USB ports.
+  Put them (unpacked, `.inf`-based) in `drivers-arm64` next to the script, and network drivers in
+  `net-drivers-arm64`. The x64 `drivers` / `net-drivers` folders are not used for this image.
+- **Booting:** Ventoy's ARM64 support is experimental and does not work with Secure Boot, which
+  these laptops ship with enabled. Write the ISO to its own USB stick (e.g. with Rufus) instead.
+- **If the app does not start:** run `Build.cmd x64` to make `DriveCloner-x64.exe`, keep it next to
+  the script and rebuild. The image then also tries that x64-only exe under emulation.
+- **Not included yet:** Wi-Fi (use Ethernet or a USB network adapter with an ARM64 driver), and the
+  in-app *Build rescue ISO* button, which still makes the x64 image only.
+
 ### Wired networking
 
 WinPE needs a driver for the PC's network card before the "internet line" (wired Ethernet) or an

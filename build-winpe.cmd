@@ -3,17 +3,31 @@ rem ===========================================================================
 rem  build-winpe.cmd  -  builds a minimal bootable WinPE that auto-runs DriveCloner,
 rem  and outputs DriveClonerPE.iso to drop on a Ventoy drive.
 rem
+rem  Usage:  build-winpe.cmd          normal x64 PCs  -> DriveClonerPE.iso
+rem          build-winpe.cmd arm64    ARM laptops (Snapdragon etc.) -> DriveClonerPE-arm64.iso
+rem                                   EXPERIMENTAL - see "ARM laptops" in README.md
+rem
 rem  Needs: run as Administrator, ~8 GB free, internet (to fetch the Windows ADK
 rem  the first time). Re-running reuses an already-installed ADK.
 rem ===========================================================================
 setlocal EnableExtensions EnableDelayedExpansion
 title Build DriveCloner WinPE
 
+rem --- target architecture: amd64 (default) or arm64 ---
+set "ARCH=amd64"
+if /i "%~1"=="arm64" set "ARCH=arm64"
+if /i "%~1"=="amd64" set "ARCH=amd64"
+if /i "%~1"=="x64" set "ARCH=amd64"
+if not "%~1"=="" if /i not "%~1"=="arm64" if /i not "%~1"=="amd64" if /i not "%~1"=="x64" (
+    echo Unknown option "%~1".  Use:  build-winpe.cmd [arm64]
+    pause & exit /b 1
+)
+
 rem --- elevate ---
 net session >nul 2>&1
 if %errorlevel% neq 0 (
     echo Requesting administrator rights...
-    powershell -NoProfile -Command "Start-Process -Verb RunAs -FilePath '%~f0'"
+    powershell -NoProfile -Command "Start-Process -Verb RunAs -FilePath '%~f0' -ArgumentList '%ARCH%'"
     exit /b
 )
 
@@ -31,7 +45,17 @@ if not exist "%DL%" mkdir "%DL%"
 
 set "KIT=%ProgramFiles(x86)%\Windows Kits\10\Assessment and Deployment Kit"
 set "DT=%KIT%\Deployment Tools"
-set "OCS=%KIT%\Windows Preinstallation Environment\amd64\WinPE_OCs"
+set "OCS=%KIT%\Windows Preinstallation Environment\%ARCH%\WinPE_OCs"
+set "ISO=%HERE%DriveClonerPE.iso"
+set "DRV=%HERE%drivers"
+set "NETDRV=%HERE%net-drivers"
+if "%ARCH%"=="arm64" (
+    rem An ARM image needs ARM64 drivers; x64 ones cannot load there, so they live in their own folders.
+    set "ISO=%HERE%DriveClonerPE-arm64.iso"
+    set "DRV=%HERE%drivers-arm64"
+    set "NETDRV=%HERE%net-drivers-arm64"
+)
+echo === Building the %ARCH% rescue image ===
 
 rem --- ADK: Deployment Tools ---
 if not exist "%DT%\amd64\DISM\dism.exe" (
@@ -53,14 +77,17 @@ if not exist "%OCS%\WinPE-NetFx.cab" (
     echo === Installing Windows PE add-on ^(silent^) ... ===
     "%DL%\adkwinpesetup.exe" /quiet /norestart /features OptionId.WindowsPreinstallationEnvironment
 )
-if not exist "%OCS%\WinPE-NetFx.cab" goto :adkmanual
+if not exist "%OCS%\WinPE-NetFx.cab" (
+    if "%ARCH%"=="arm64" goto :noarm
+    goto :adkmanual
+)
 
 rem --- set up ADK environment (copype, MakeWinPEMedia, dism on PATH) ---
 call "%DT%\DandISetEnv.bat"
 
 rem --- fresh WinPE working copy ---
 if exist "%WORK%\pe" rmdir /s /q "%WORK%\pe"
-call copype amd64 "%WORK%\pe" || (echo copype failed & pause & exit /b 1)
+call copype %ARCH% "%WORK%\pe" || (echo copype failed & pause & exit /b 1)
 
 set "MNT=%WORK%\mount"
 if exist "%MNT%" rmdir /s /q "%MNT%"
@@ -74,6 +101,22 @@ for %%P in (WMI NetFx Scripting PowerShell StorageWMI DismCmdlets) do (
     if exist "%OCS%\en-us\WinPE-%%P_en-us.cab" dism /Image:"%MNT%" /Add-Package /PackagePath:"%OCS%\en-us\WinPE-%%P_en-us.cab"
 )
 
+rem --- ARM64 only: x64 emulation, so x64 programs (and x64 parts of .NET / PowerShell) can run in ARM64 WinPE.
+rem  The component exists only in newer ADKs (10.1.25398.1 republished Jan 2025, 10.1.26100.2454 and later).
+if "%ARCH%"=="arm64" (
+    if exist "%OCS%\WinPE-x64-Support.cab" (
+        echo Adding WinPE-x64-Support ...
+        dism /Image:"%MNT%" /Add-Package /PackagePath:"%OCS%\WinPE-x64-Support.cab"
+        if exist "%OCS%\en-us\WinPE-x64-Support_en-us.cab" dism /Image:"%MNT%" /Add-Package /PackagePath:"%OCS%\en-us\WinPE-x64-Support_en-us.cab"
+    ) else (
+        echo.
+        echo WARNING: this ADK has no WinPE-x64-Support component, so x64 programs will not run in
+        echo          the ARM64 rescue image. Install the latest Windows ADK + WinPE add-on to get it.
+        echo.
+        set "NOX64=1"
+    )
+)
+
 rem --- more scratch space (.NET GUI needs headroom) ---
 dism /Image:"%MNT%" /Set-ScratchSpace:512
 
@@ -83,40 +126,69 @@ copy /y "%APP%" "%MNT%\DriveCloner\" >nul
 
 > "%MNT%\Windows\System32\startnet.cmd" echo wpeinit
 >> "%MNT%\Windows\System32\startnet.cmd" echo start "DriveCloner" /wait "%%SystemDrive%%\DriveCloner\DriveCloner.exe"
+rem  ARM64: if the normal exe could not start, try the x64-only build (runs under x64 emulation) when it was supplied.
+if "%ARCH%"=="arm64" if exist "%HERE%DriveCloner-x64.exe" (
+    copy /y "%HERE%DriveCloner-x64.exe" "%MNT%\DriveCloner\" >nul
+    >> "%MNT%\Windows\System32\startnet.cmd" echo if errorlevel 1 start "DriveCloner" /wait "%%SystemDrive%%\DriveCloner\DriveCloner-x64.exe"
+)
 >> "%MNT%\Windows\System32\startnet.cmd" echo cmd.exe
 
 rem --- inject drivers (NIC / storage) from a "drivers" folder next to this script, if present ---
+rem  (for an arm64 build the folders are "drivers-arm64" and "net-drivers-arm64", holding ARM64 drivers)
 rem  Put .inf-based drivers (any subfolders) in "%HERE%drivers" - e.g. from the app's
 rem  "Export this PC's drivers..." button, or a vendor WinPE driver pack - and they get
 rem  added so networking and disks work on more machines in WinPE.
-if exist "%HERE%drivers" (
+if exist "%DRV%" (
     echo.
-    echo === Injecting drivers from "%HERE%drivers" ===
-    dism /Image:"%MNT%" /Add-Driver /Driver:"%HERE%drivers" /Recurse /ForceUnsigned
+    echo === Injecting drivers from "%DRV%" ===
+    dism /Image:"%MNT%" /Add-Driver /Driver:"%DRV%" /Recurse /ForceUnsigned
 )
 
 rem --- bundled network (Ethernet) drivers from "net-drivers": injected so wpeinit brings the wired line up at boot,
 rem  and copied next to DriveCloner.exe so the app can retry them (drvload) when no installed Windows is attached ---
-if exist "%HERE%net-drivers" (
+if exist "%NETDRV%" (
     echo.
-    echo === Injecting bundled network drivers from "%HERE%net-drivers" ===
-    dism /Image:"%MNT%" /Add-Driver /Driver:"%HERE%net-drivers" /Recurse /ForceUnsigned
-    xcopy /e /i /y /q "%HERE%net-drivers" "%MNT%\DriveCloner\net-drivers\" >nul
+    echo === Injecting bundled network drivers from "%NETDRV%" ===
+    dism /Image:"%MNT%" /Add-Driver /Driver:"%NETDRV%" /Recurse /ForceUnsigned
+    xcopy /e /i /y /q "%NETDRV%" "%MNT%\DriveCloner\net-drivers\" >nul
 )
 
 rem --- commit and build the ISO ---
 dism /Unmount-Image /MountDir:"%MNT%" /Commit || (echo unmount failed & pause & exit /b 1)
-if exist "%HERE%DriveClonerPE.iso" del "%HERE%DriveClonerPE.iso"
-call MakeWinPEMedia /ISO "%WORK%\pe" "%HERE%DriveClonerPE.iso" || (echo ISO build failed & pause & exit /b 1)
+if exist "%ISO%" del "%ISO%"
+call MakeWinPEMedia /ISO "%WORK%\pe" "%ISO%" || (echo ISO build failed & pause & exit /b 1)
 
 echo.
 echo ===========================================================================
-echo  DONE.  Created:  %HERE%DriveClonerPE.iso
+echo  DONE.  Created:  %ISO%
+if "%ARCH%"=="arm64" goto :donearm
 echo  Copy that .iso onto your Ventoy drive and boot it - DriveCloner starts
 echo  automatically (close it to drop to a command prompt).
 echo ===========================================================================
 pause
 exit /b 0
+
+:donearm
+echo  EXPERIMENTAL ARM64 image. Ventoy on ARM is experimental and does not work
+echo  with Secure Boot, so write this .iso to its own USB stick instead (e.g. with
+echo  Rufus), then boot the ARM laptop from it. Disks / network need the laptop
+echo  maker's ARM64 drivers in "drivers-arm64" - see "ARM laptops" in README.md.
+if defined NOX64 echo  NOTE: built WITHOUT x64 emulation (ADK too old) - see the warning above.
+echo ===========================================================================
+pause
+exit /b 0
+
+:noarm
+echo.
+echo ---------------------------------------------------------------------------
+echo  The Windows PE add-on on this PC has no ARM64 files:
+echo     %OCS%
+echo  Install the latest "Windows PE add-on for the ADK" from
+echo     https://learn.microsoft.com/windows-hardware/get-started/adk-install
+echo  (it includes ARM64), then run:  build-winpe.cmd arm64
+echo ---------------------------------------------------------------------------
+pause
+exit /b 1
 
 :adkmanual
 echo.
