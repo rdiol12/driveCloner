@@ -94,6 +94,7 @@ namespace DriveCloner
             l.Add(Feature(Boot, "Repair Legacy (MBR) boot", "usb", Icons.Pink, "click:Set / repair Legacy (MBR) boot...", "Rewrite the boot code of an MBR disk"));
             l.Add(Feature(Boot, "Repair Windows startup", "usb", Icons.Pink, "click:Repair Windows startup...", "Fix a Windows that no longer starts"));
             l.Add(Feature(Boot, "Restore WIM to a VHDX", "vm", Icons.Teal, "click:Restore WIM to a bootable VHDX (for a VM)...", "Boot a backup in a VM"));
+            l.Add(Feature(Drivers, "Driver pack", "chip", Icons.Teal, "click:Driver pack...", "Drivers for almost any PC, loaded at boot"));
             l.Add(Feature(Drivers, "Load network drivers", "netcard", Icons.Teal, "action:loaddrivers", "Borrow this PC's network drivers"));
             l.Add(Feature(Utilities, "Other DriveCloner tools", "tools", Icons.Slate, "page:Tools", "Checksums, conversions and more"));
             return l;
@@ -117,7 +118,7 @@ namespace DriveCloner
             l.Add(K(Boot, "PhotoRec", "qphotorec_win.exe", "Recover deleted files", "photorec_win.exe"));
             l.Add(K(Boot, "Ventoy", "Ventoy2Disk.exe", "Make a multi-boot USB"));
             l.Add(K(Boot, "EasyBCD", "EasyBCD.exe", "Edit the Windows boot menu"));
-            l.Add(K(Drivers, "Snappy Driver Installer", "SDI_x64*.exe", "Drivers for almost any PC", "SDI*.exe"));
+            l.Add(K(Drivers, "Snappy Driver Installer", "SDIO_x64_R*.exe", "Drivers for almost any PC", "SDI_x64*.exe", "SDIO_R*.exe", "SDI*.exe"));
             l.Add(K(Network, "PuTTY", "putty.exe", "SSH and serial terminal"));
             l.Add(K(Network, "WinSCP", "WinSCP.exe", "Copy files over SFTP / FTP"));
             l.Add(K(Network, "Firefox", "firefox.exe", "Web browser"));

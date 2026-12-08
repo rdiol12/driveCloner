@@ -24,6 +24,7 @@ namespace DriveCloner
         public bool Enabled;                // Restore page: run it after the restore
         public bool ModelPack = true;       // DriverPacks\<Manufacturer>\<Model> and DriverPacks\Common
         public bool ThisPc = true;          // third-party drivers the running system has loaded for this PC
+        public bool FullPack = true;        // the USB's full driver pack (DriverPack.cs): drivers that match this PC's devices
         public bool StorageFix = true;      // boot-start the in-box disk controller drivers
         public List<string> Folders = new List<string>();
 
@@ -170,6 +171,21 @@ namespace DriveCloner
             foreach (string f in o.Folders)
                 if (Directory.Exists(f)) sources.Add(new KeyValuePair<string, string>(f, f));
                 else r.Problems.Add("Driver folder not found: " + f);
+            if (o.FullPack)
+            {
+                string sdio = null;
+                try { sdio = DriverPack.Find(); } catch (Exception) { }
+                if (sdio != null)
+                {
+                    try
+                    {
+                        foreach (string d in DriverPack.FoldersForThisPc(sdio, job.Log, delegate { return job.CancelRequested; }))
+                            sources.Add(new KeyValuePair<string, string>("the full driver pack", d));
+                    }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex) { r.Problems.Add("The full driver pack could not be read: " + ex.Message.Split('\r')[0]); }
+                }
+            }
             if (o.ThisPc)
             {
                 List<string> mine = ThisPcDriverFolders();
@@ -280,6 +296,7 @@ namespace DriveCloner
         private readonly ComboBox cbTarget = new FluentCombo();
         private readonly CheckBox chkModel = new FluentCheck();
         private readonly CheckBox chkThisPc = new FluentCheck();
+        private readonly CheckBox chkFullPack = new FluentCheck();
         private readonly CheckBox chkStorage = new FluentCheck();
         private readonly ListBox lbFolders = new ListBox();
         private readonly Button btnRemove = new FluentButton();
@@ -343,6 +360,17 @@ namespace DriveCloner
                 : "The drivers this Windows added for this PC (not Windows' built-in ones).", y + 22);
             y += 46;
 
+            string sdioDir = null;
+            try { sdioDir = DriverPack.Find(); } catch (Exception) { }
+            chkFullPack.Text = sdioDir != null ? "Matching drivers from the full driver pack" : "Full driver pack - not on this PC or USB stick yet";
+            chkFullPack.Checked = Options.FullPack && sdioDir != null;
+            chkFullPack.Enabled = sdioDir != null;
+            chkFullPack.SetBounds(16, y, 588, 22);
+            Label lpk = Hint(sdioDir != null
+                ? "Disk controller, network, chipset and USB drivers that fit this PC's hardware, from " + sdioDir
+                : "Tools > Driver pack puts Snappy Driver Installer's packs on the USB stick.", y + 22);
+            y += 46;
+
             Label lf = new Label(); lf.Text = "Other driver folders (.inf files, subfolders are searched):"; lf.SetBounds(16, y, 588, 18);
             lbFolders.SetBounds(16, y + 20, 488, 58); lbFolders.HorizontalScrollbar = true;
             foreach (string f in Options.Folders) lbFolders.Items.Add(f);
@@ -363,7 +391,7 @@ namespace DriveCloner
             go.Text = pickTarget ? "Start" : "OK"; go.SetBounds(404, y, 98, 32);
             Button cancel = new FluentButton(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(508, y, 96, 32);
             go.Click += delegate { Accept(); };
-            Controls.AddRange(new Control[] { chkModel, lm, chkThisPc, lp, lf, lbFolders, add, btnRemove, chkStorage, ls, go, cancel });
+            Controls.AddRange(new Control[] { chkModel, lm, chkThisPc, lp, chkFullPack, lpk, lf, lbFolders, add, btnRemove, chkStorage, ls, go, cancel });
             ClientSize = new Size(620, y + 46);
             AcceptButton = go; CancelButton = cancel;
             SyncRemove();
@@ -440,10 +468,11 @@ namespace DriveCloner
             }
             Options.ModelPack = chkModel.Checked;
             Options.ThisPc = chkThisPc.Checked;
+            Options.FullPack = chkFullPack.Checked;
             Options.StorageFix = chkStorage.Checked;
             Options.Folders.Clear();
             foreach (object o in lbFolders.Items) Options.Folders.Add((string)o);
-            if (!Options.ModelPack && !Options.ThisPc && !Options.StorageFix && Options.Folders.Count == 0)
+            if (!Options.ModelPack && !Options.ThisPc && !Options.FullPack && !Options.StorageFix && Options.Folders.Count == 0)
             { MessageBox.Show(this, "Pick at least one thing to do.", "DriveCloner"); return; }
             DialogResult = DialogResult.OK;
         }

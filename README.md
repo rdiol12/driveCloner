@@ -148,6 +148,21 @@ driver (its `.inf` tree, any subfolders) into a folder named **`net-drivers`** n
 
 (You can export a PC's drivers from the app and point this folder at them.)
 
+### Full driver pack (Snappy Driver Installer Origin)
+
+**Tools → Driver pack** puts [Snappy Driver Installer Origin](https://www.glenn.delahoy.com/snappy-driver-installer-origin/)
+(free, GPL) and its driver packs on the USB stick, in `DriveCloner-tools\SDIO` — nothing is committed
+to git or baked into the ISO, so it works with the app's own ISO and the Win10XPE build alike. Pick
+*Network, disk and chipset drivers* (tick LAN, WLAN-WiFi, MassStorage, Chipset, USB, CardReader and
+Touchpad in SDIO's update list; a few GB) or *Every driver pack* (tens of GB). DriveCloner then reads
+the packs once and writes a small hardware-ID index next to them.
+
+At start-up the rescue USB lists the devices that have **no driver**, looks their hardware IDs up in
+that index, unpacks only the matching drivers and loads them with `drvload` — disk controllers
+(Intel RST/VMD, RAID), network and Wi-Fi cards, chipset, USB and input. Graphics, sound and printer
+drivers are never loaded. The restore-to-different-PC step also adds the matching drivers to the
+restored Windows.
+
 ### Adding Wi-Fi (experimental)
 
 WinPE has **no Wi-Fi support by default** — wired Ethernet or USB tethering is always the reliable
@@ -370,6 +385,7 @@ Restore tab). DISM ships with both full Windows and WinPE, so this works the sam
 | `DriveCloner.cs` | Main application (UI, backup/restore/clone, WinPE builder, Wi-Fi, drivers). |
 | `ImagingHelpers.cs` | Disk imaging / capture / apply helpers. |
 | `Schedule.cs` | Scheduled backups (Task Scheduler), the `/backup` and `/schedule` command line. |
+| `DriverPack.cs`, `DriverPackForm.cs` | Full driver pack: SDIO download, hardware-ID index, load-at-boot, Tools → Driver pack. |
 | `Resume.cs` | Resume after failure: reconnect-and-continue file I/O and resume journals for image backups/restores. |
 | `ImageHiveReader.cs`, `HiveHashExtractor.cs`, `PasswordCracker.cs` | Offline registry-hive reading and local-account tools. |
 | `Build.cmd` | Builds `DriveCloner.exe` with the in-box .NET Framework compiler. |
