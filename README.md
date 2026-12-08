@@ -211,6 +211,10 @@ drive. *Tools → Save this PC's drivers as a driver pack* fills it from a runni
 
 ---
 
+## Virus scan
+
+Tools > **Scan a drive for viruses...** checks a Windows drive while that Windows is not running, so its malware cannot hide or stop the scan. It uses [ClamAV](https://www.clamav.net) (free, GPL; works on the rescue USB) or, on a normal Windows, that PC's own Microsoft Defender. The first time, **Download** fetches ClamAV and its definitions (about 500 MB) into a `DriveCloner-tools` folder on the drive you pick: pick the USB stick and the rescue USB finds it too. Nothing is deleted: found files are listed, and only the ones you tick are moved to `\DriveCloner-Quarantine` on that drive, with a list of where each came from.
+
 ## Backups
 
 ### Resume after a failure
