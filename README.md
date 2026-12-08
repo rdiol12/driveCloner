@@ -211,6 +211,10 @@ drive. *Tools → Save this PC's drivers as a driver pack* fills it from a runni
 
 ---
 
+## Partition manager
+
+Tools > **Partition manager** shows every drive's partitions as a map and a list, and can create, format, resize (shrink / grow), re-letter and delete partitions, erase or initialize a disk, and switch a disk between MBR and GPT. Windows' own `diskpart` does every change, each only after you confirm it (deleting, formatting and erasing ask you to type a word). The disk is read again just before a change and nothing happens if it was swapped. Partitions of the running Windows and the drive DriveCloner runs from can't be deleted or formatted. MBR to GPT keeping the files uses `mbr2gpt` (disks with Windows on them only); any other conversion erases the disk, because Windows has no tool that keeps the data.
+
 ## Backups
 
 ### Resume after a failure
@@ -303,4 +307,5 @@ Restore tab). DISM ships with both full Windows and WinPE, so this works the sam
 | `build-winpe.cmd` | Builds the WinPE rescue ISO from the command line. |
 | `pe-builder/Win10XPE/` | DriveCloner plugin + installer for a Win10XPE (real Explorer) rescue USB. |
 | `app.manifest`, `app.ico` | Application manifest and icon. |
+| `PartitionManager.cs`, `PartitionManagerForm.cs` | Partition manager: disk layout from Storage WMI, changes through diskpart. |
 | `Vault.cs`, `MainFormVault.cs` | Encrypted vault backups/restores through restic. |

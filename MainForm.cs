@@ -504,13 +504,39 @@ namespace DriveCloner
             btnUnlock.Text = "Unlock a BitLocker drive...";
             btnUnlock.SetBounds(398, 632, 200, 30);
             btnUnlock.Click += delegate { UnlockBitLocker(); };
-            Label padBottom = new Label(); padBottom.SetBounds(12, 664, 10, 10);
+            Label sep6 = new Label(); sep6.BorderStyle = BorderStyle.Fixed3D; sep6.SetBounds(12, 676, 722, 2);
+            sep6.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            Label lpm = new Label();
+            lpm.Text = "Partitions: see every drive's partitions, and create, format, resize, delete or re-letter them, erase a disk, " +
+                       "or switch it between MBR and GPT - with Windows' own diskpart, each change only after you confirm it:";
+            lpm.SetBounds(12, 688, 722, 36);
+            Button btnParts = new FluentButton();
+            btnParts.Text = "Partition manager...";
+            btnParts.SetBounds(12, 728, 200, 30);
+            btnParts.Click += delegate { OpenPartitionManager(); };
+            Label padBottom = new Label(); padBottom.SetBounds(12, 760, 10, 10);
 
             page.AutoScroll = true;
             page.Controls.AddRange(new Control[] { lc, btnCvConvert, sep, lv, btnVfCreate, btnVfVerify, sep2, lu, btnUniversal,
                 sep3, lb, cboBootDisk, btnBootRefresh, btnToUefi, btnToLegacy, sep4, lw, btnWimToVhdx,
-                sep5, ld, btnDeploy, btnPack, btnLibrary, btnInventory, btnReports, btnUnlock, padBottom });
+                sep5, ld, btnDeploy, btnPack, btnLibrary, btnInventory, btnReports, btnUnlock, sep6, lpm, btnParts, padBottom });
             return page;
+        }
+
+        // Tools > Partition manager. "Convert to GPT - keep everything" comes back here and runs the mbr2gpt flow above.
+        private void OpenPartitionManager()
+        {
+            if (job != null && !job.Finished) { Info("Wait for the running operation to finish first - it may be using a disk."); return; }
+            int toGpt;
+            using (PartitionManagerForm f = new PartitionManagerForm(AppendLog))
+            {
+                f.ShowDialog(this);
+                toGpt = f.ConvertToGptDisk;
+            }
+            if (toGpt < 0) return;
+            DiskInfo d = Inventory.Find(toGpt);
+            if (d == null) { Info("Disk " + toGpt + " is not there any more."); return; }
+            ConvertToUefi(d, delegate { });
         }
 
         // One entry in the boot-mode picker: either a disk (physical or an attached image) or the "pick an image file" sentinel.
@@ -681,6 +707,12 @@ namespace DriveCloner
             if (job != null && !job.Finished) { Info("Another operation is still running."); return; }
             DiskInfo d = SelectedBootDisk(cbo);
             if (d == null) return;
+            ConvertToUefi(d, delegate { PopulateBootDiskCombo(cbo); });
+        }
+
+        // Also reached from the partition manager ("Convert to GPT - keep everything").
+        private void ConvertToUefi(DiskInfo d, MethodInvoker after)
+        {
             if ((d.Style ?? "").ToUpperInvariant().Contains("GPT"))
             { Info("Disk " + d.Number + " is already GPT/UEFI - nothing to convert. It should boot on UEFI PCs as-is."); return; }
 
@@ -707,7 +739,7 @@ namespace DriveCloner
                     j.Summary = "Disk " + diskNo + " is now GPT/UEFI.\r\n\r\n" +
                                 "Connect it internally and boot it in UEFI mode - Secure Boot can stay ON, and no CSM/Legacy is needed. " +
                                 "On your HP 290 it should now show up as a UEFI boot option.";
-                }, delegate { PopulateBootDiskCombo(cbo); });
+                }, delegate { after(); });
                 return;
             }
 
@@ -756,7 +788,7 @@ namespace DriveCloner
 
             string backupRootF = backupRoot;
             StartOp(delegate(Job j) { ConvertToUefiKeepDataWork(j, diskNo, ident, extOffset, logicals, backupRootF); },
-                    delegate { PopulateBootDiskCombo(cbo); });
+                    delegate { after(); });
         }
 
         // Read the disk's MBR layout; report the extended partition offset (-1 if none) and the logical partitions inside it.
