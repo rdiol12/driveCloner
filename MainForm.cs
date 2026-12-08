@@ -469,6 +469,10 @@ namespace DriveCloner
             btnBootRepair.Text = "Repair Windows startup...";
             btnBootRepair.SetBounds(320, 250, 220, 30);
             btnBootRepair.Click += delegate { StartBootRepair(); };
+            Button btnDriverPack = new FluentButton();
+            btnDriverPack.Text = "Driver pack...";
+            btnDriverPack.SetBounds(548, 250, 150, 30);
+            btnDriverPack.Click += delegate { OpenDriverPack(); };
 
             Label sep3 = new Label(); sep3.BorderStyle = BorderStyle.Fixed3D; sep3.SetBounds(12, 296, 722, 2);
             sep3.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -581,7 +585,7 @@ namespace DriveCloner
             Label padBottom = new Label(); padBottom.SetBounds(12, 852, 10, 10);
 
             page.AutoScroll = true;
-            page.Controls.AddRange(new Control[] { lc, btnCvConvert, sep, lv, btnVfCreate, btnVfVerify, sep2, lu, btnUniversal, btnBootRepair,
+            page.Controls.AddRange(new Control[] { lc, btnCvConvert, sep, lv, btnVfCreate, btnVfVerify, sep2, lu, btnUniversal, btnBootRepair, btnDriverPack,
                 sep3, lb, cboBootDisk, btnBootRefresh, btnToUefi, btnToLegacy, sep4, lw, btnWimToVhdx,
                 sep5, ld, btnDeploy, btnPack, btnLibrary, btnInventory, btnReports, btnUnlock, sep6, lk, btnVirus, btnBench, sep7, lpm, btnParts, btnHealth, padBottom });
             return page;
@@ -3488,7 +3492,11 @@ namespace DriveCloner
         // Fast path: inject ONLY the booted PC's network drivers into the live WinPE, so WiFi/Ethernet come up quickly.
         private void StartLoadNetworkDrivers(List<string> stores)
         {
-            StartOp(delegate(Job j)
+            StartOp(delegate(Job j) { RunNetworkDrivers(j, stores); });
+        }
+
+        private static void RunNetworkDrivers(Job j, List<string> stores)
+        {
             {
                 j.Begin("Loading this PC's network drivers", 0);
                 int total = LoadNetInfs(j, stores);
@@ -3520,7 +3528,7 @@ namespace DriveCloner
                                 "- If this PC's network card still has no driver, put its .inf driver in a \"net-drivers\" folder next to " +
                                 "DriveCloner.exe and rebuild the rescue ISO (or attach a disk with an installed Windows from this PC).\r\n" +
                                 "- A USB-Ethernet adapter or phone USB tethering also works.";
-            });
+            }
         }
 
         // Loads every network-class INF found under each folder into the running system. Returns how many loaded.
@@ -3562,6 +3570,9 @@ namespace DriveCloner
             driversAutoTried = true;
             if (!WinPeBuilder.IsWinPe()) return;
             List<string> stores = WindowsDriverStores();
+            string pack = null;
+            try { pack = DriverPack.Find(); } catch (Exception) { }
+            if (pack != null) { StartDriverPackAtBoot(pack, stores); return; }   // DriverPackBoot.cs
             if (stores.Count == 0 && BundledNetDriverDir() == null)
             {
                 string st;
