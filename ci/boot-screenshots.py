@@ -243,7 +243,7 @@ def main():
             n += 1
         last = os.path.join(tmp, "last.png")
         shutil.copy(probe, last)
-        if same >= a.settle and n >= 2:
+        if same >= a.settle and n >= 1 and time.time() - t0 > 45:
             settled = True
             shutil.copy(probe, os.path.join(out, f"boot-{n:02d}-settled.png"))
             break

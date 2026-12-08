@@ -1,3 +1,101 @@
 [
-  {"wait": 2, "shot": "home"}
+ {
+  "wait": 2,
+  "shot": "home"
+ },
+ {
+  "click": [
+   70,
+   137
+  ],
+  "wait": 3,
+  "shot": "all-tools"
+ },
+ {
+  "click": [
+   70,
+   177
+  ],
+  "wait": 3,
+  "shot": "backup"
+ },
+ {
+  "click": [
+   70,
+   217
+  ],
+  "wait": 3,
+  "shot": "scheduled-backups"
+ },
+ {
+  "click": [
+   70,
+   257
+  ],
+  "wait": 3,
+  "shot": "restore"
+ },
+ {
+  "click": [
+   70,
+   297
+  ],
+  "wait": 3,
+  "shot": "copy-drive"
+ },
+ {
+  "click": [
+   70,
+   337
+  ],
+  "wait": 3,
+  "shot": "image-from-vm"
+ },
+ {
+  "click": [
+   70,
+   377
+  ],
+  "wait": 3,
+  "shot": "boot-usb"
+ },
+ {
+  "click": [
+   70,
+   417
+  ],
+  "wait": 3,
+  "shot": "tools"
+ },
+ {
+  "click": [
+   70,
+   457
+  ],
+  "wait": 3,
+  "shot": "recovery-accounts"
+ },
+ {
+  "click": [
+   70,
+   97
+  ],
+  "wait": 2
+ },
+ {
+  "click": [
+   90,
+   731
+  ],
+  "wait": 3,
+  "shot": "home-light"
+ },
+ {
+  "click": [
+   70,
+   137
+  ],
+  "wait": 3,
+  "shot": "all-tools-light"
+ }
 ]
