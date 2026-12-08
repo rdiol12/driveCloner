@@ -242,7 +242,7 @@ namespace DriveCloner
         private TcpListener http;
         private volatile bool stopping;
 
-        internal static bool BindAny;   // tests on Linux, which only gives broadcasts to sockets bound to 0.0.0.0
+        internal static bool BindAny = false;   // tests on Linux, which only gives broadcasts to sockets bound to 0.0.0.0
 
         public NetBootServer(IPAddress ip) { Ip = ip; }
 
