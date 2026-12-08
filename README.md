@@ -111,6 +111,16 @@ reuses it. Supported: open and WPA2-Personal networks. Not supported here: WPA3-
 
 If a rescue USB was built without Wi-Fi, the app says so plainly instead of failing cryptically.
 
+## Restoring single files and folders
+
+On the *Restore a backup* page pick the backup and press **Restore files...**. The backup is opened
+read-only with Windows' own tools (DISM mounts a `.wim`; diskpart attaches a `.vhd` or Hyper-V
+`.vhdx` through a throw-away child disk, so the backup file never changes). A built-in browser
+(folders, ticked files, search by name) then copies what you tick with **robocopy** (backup mode,
+timestamps kept). It works the same in the rescue USB, which has no Explorer, and in normal Windows,
+where *Open in Explorer* is also offered. Raw `.img` backups open in 7-Zip File Manager when
+`7zFM.exe` is in a `7-Zip` folder next to `DriveCloner.exe` or in `\Tools\7-Zip` on the USB.
+
 ## Restoring to a different PC (driver swap)
 
 A Windows restored or cloned from another PC often stops with **INACCESSIBLE_BOOT_DEVICE** on new
