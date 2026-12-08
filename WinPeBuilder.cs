@@ -191,6 +191,10 @@ namespace DriveCloner
             string startnet = Path.Combine(mnt, @"Windows\System32\startnet.cmd");
             File.WriteAllText(startnet, "wpeinit\r\nstart \"DriveCloner\" /wait \"%SystemDrive%\\DriveCloner\\DriveCloner.exe\"\r\ncmd.exe\r\n");
 
+            // Remote access (screen over VNC, cmd/PowerShell over SSH) when it is turned on under Boot USB > Remote access.
+            // It adds its own line to startnet.cmd, so it must run after startnet.cmd is written.
+            RemoteAccess.AddToImage(job, mnt, appExe);
+
             job.Log("Committing the image...");
             Tool(job, AdkDism, "/Unmount-Image /MountDir:\"" + mnt + "\" /Commit", "Unmount-Image");
 

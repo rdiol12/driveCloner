@@ -131,6 +131,35 @@ reuses it. Supported: open and WPA2-Personal networks. Not supported here: WPA3-
 
 If a rescue USB was built without Wi-Fi, the app says so plainly instead of failing cryptically.
 
+### Remote access (when the screen doesn't work)
+
+The rescue USB can be reached over the network from another PC: **see and control its screen** and
+open **cmd or PowerShell** on it. It starts by itself at boot, so a broken screen or no keyboard
+doesn't matter. Real Remote Desktop (RDP) doesn't exist inside WinPE, so it uses two proven free tools:
+
+| What | Tool | Licence |
+|------|------|---------|
+| Screen | [TightVNC](https://www.tightvnc.com/) 2.8 server (port 5900) | GPL v2 |
+| cmd / PowerShell (and file copy over SFTP) | [OpenSSH for Windows](https://github.com/PowerShell/Win32-OpenSSH) (port 22) | BSD-style |
+
+**Turn it on:** in the app, **Boot USB → Remote access...** → tick *Start remote access*, pick a PC
+name and a password → **Save**. That downloads TightVNC and OpenSSH from their official sites into a
+`remote-tools` folder next to `DriveCloner.exe`. Then build the rescue ISO (in the app, or with
+`build-winpe.cmd`, which picks up the same folder).
+
+**At boot** (no screen needed) the rescue PC turns the WinPE firewall off, starts both servers, sets
+the password for the `administrator` account, and waits to be found. If no network address appears
+within ~90 seconds it also loads the bundled `net-drivers`. Its log is `X:\Windows\Temp\DriveCloner-remote.log`.
+
+**Connect from another PC** on the same network: open **Boot USB → Remote access...** there. It lists
+every rescue PC that answers (name, IP, model) with buttons for **See screen** (TightVNC viewer) and
+**Command line** (`ssh administrator@<ip>`; type `powershell` for PowerShell). Any VNC viewer or SSH
+client works too, using the IP the list or your router shows.
+
+Notes: the screen password uses only its first 8 characters (a VNC limit), and the password is
+stored on the USB stick, so use one just for this. Optional: put SSH public keys in
+`remote-tools\authorized_keys` to log in with a key. Use it on a network you trust: VNC itself is not
+encrypted (SSH is). Not added to ARM64 images built without x64 emulation.
 ## Restoring single files and folders
 
 On the *Restore a backup* page pick the backup and press **Restore files...**. The backup is opened

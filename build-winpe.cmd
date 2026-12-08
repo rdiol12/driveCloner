@@ -155,6 +155,17 @@ if exist "%NETDRV%" (
     xcopy /e /i /y /q "%NETDRV%" "%MNT%\DriveCloner\net-drivers\" >nul
 )
 
+rem --- remote access: the screen over VNC and cmd / PowerShell over SSH, started by itself at boot (no screen needed).
+rem  Turn it on in the app (Boot USB tab, "Remote access...", Save), which fills the "remote-tools" folder next to this script
+rem  with the settings and the downloaded TightVNC + OpenSSH. The script then hooks itself into startnet.cmd.
+if exist "%HERE%remote-tools\rescue-remote.ps1" if exist "%HERE%remote-tools\remote-access.ini" if not defined NOX64 (
+    echo.
+    echo === Adding remote access from "%HERE%remote-tools" ===
+    if exist "%MNT%\DriveCloner\remote" rmdir /s /q "%MNT%\DriveCloner\remote"
+    xcopy /e /i /y /q "%HERE%remote-tools" "%MNT%\DriveCloner\remote\" >nul
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%HERE%remote-tools\rescue-remote.ps1" -Prepare "%MNT%"
+)
+
 rem --- commit and build the ISO ---
 dism /Unmount-Image /MountDir:"%MNT%" /Commit || (echo unmount failed & pause & exit /b 1)
 if exist "%ISO%" del "%ISO%"

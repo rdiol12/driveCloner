@@ -3164,6 +3164,12 @@ namespace DriveCloner
             btnWifi.SetBounds(620, 244, 118, 28);
             btnWifi.Click += delegate { using (WifiForm f = new WifiForm()) f.ShowDialog(this); };
 
+            // Reach a rescue-USB PC from another computer (its screen over VNC, cmd/PowerShell over SSH), and find them.
+            Button btnRemote = new FluentButton();
+            btnRemote.Text = "Remote access...";
+            btnRemote.SetBounds(12, 280, 180, 28);
+            btnRemote.Click += delegate { using (RemoteAccessForm f = new RemoteAccessForm()) f.ShowDialog(this); };
+
             // No-USB rescue: start the rescue environment from THIS PC's own boot menu.
             Button btnBootMenuAdd = new FluentButton();
             btnBootMenuAdd.Text = "Add DriveCloner to this PC's boot menu";
@@ -3177,7 +3183,7 @@ namespace DriveCloner
 
             page.Controls.AddRange(new Control[] { intro, l1, cbVt, chkSecureBoot, chkGpt, chkImagesPart, nudIsoGb,
                                                    btnVtInstall, btnVtAdd, btnVtRescue, btnBootMenuAdd, btnBootMenuRemove, lnkZip, btnVtRefresh,
-                                                   btnVtBuildPe, btnVtLoadDrivers, btnVtDrivers, btnWifi });
+                                                   btnVtBuildPe, btnVtLoadDrivers, btnVtDrivers, btnWifi, btnRemote });
             return page;
         }
 
@@ -3606,7 +3612,10 @@ namespace DriveCloner
                 WinPeBuilder.Build(j, exe, driversDir, outIso, workRoot, wifi);
                 j.Summary = "Rescue ISO built:\r\n" + outIso + "\r\n\r\nAdd it to your Ventoy USB (step 2) and boot it - DriveCloner " +
                             "starts automatically and, on another machine, auto-loads that machine's drivers." +
-                            (wifi ? "\r\n\r\nExperimental WiFi was added: in the rescue app use \"Connect to WiFi\". If it can't start, use a cable or USB tether." : "");
+                            (wifi ? "\r\n\r\nExperimental WiFi was added: in the rescue app use \"Connect to WiFi\". If it can't start, use a cable or USB tether." : "") +
+                            (RemoteSettings.Load(RemoteAccess.FolderFor(exe)).Enabled
+                                ? "\r\n\r\nRemote access is on: from another PC on the same network, open Boot USB > Remote access... to find the rescue PC " +
+                                  "and see its screen or open its command line (check the build log above for any problem)." : "");
             });
         }
 
