@@ -50,9 +50,11 @@ namespace DriveCloner
             catch (Exception) { return false; }
         }
 
-        private static void RelaunchAsAdmin()
+        private static void RelaunchAsAdmin(string[] args)
         {
-            ProcessStartInfo psi = new ProcessStartInfo(Application.ExecutablePath);
+            StringBuilder a = new StringBuilder();
+            foreach (string x in args) a.Append(a.Length > 0 ? " " : "").Append(x.IndexOf(' ') >= 0 ? "\"" + x + "\"" : x);
+            ProcessStartInfo psi = new ProcessStartInfo(Application.ExecutablePath, a.ToString());
             psi.UseShellExecute = true;
             psi.Verb = "runas";
             Process.Start(psi);
@@ -67,6 +69,11 @@ namespace DriveCloner
             }
             // Command line (scheduled task, scripts, the rescue USB): DriveCloner.exe /backup ..., /schedule "<name>". No window.
             if (Cli.Wants(args)) return Cli.Run(args, IsAdmin());
+            // "/startmenu": write the rescue USB's categorized Start menu (ToolCatalog) and exit. No window.
+            if (Array.Exists(args, delegate(string a) { return a.Equals("/startmenu", StringComparison.OrdinalIgnoreCase); }))
+            {
+                try { ToolCatalog.BuildStartMenu(null); return 0; } catch (Exception) { return 1; }
+            }
 
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -80,7 +87,7 @@ namespace DriveCloner
             {
                 try
                 {
-                    RelaunchAsAdmin();
+                    RelaunchAsAdmin(args);
                     return 0;
                 }
                 catch (Win32Exception)
@@ -91,7 +98,10 @@ namespace DriveCloner
                 }
             }
 
-            Application.Run(new MainForm());
+            MainForm main = new MainForm();
+            foreach (string a in args)   // "/open:<target>" from a Start menu shortcut, e.g. /open:"page:Back up a drive"
+                if (a.StartsWith("/open:", StringComparison.OrdinalIgnoreCase)) main.OpenOnStart = a.Substring(6).Trim('"');
+            Application.Run(main);
             return 0;
         }
     }
