@@ -30,6 +30,7 @@ if not exist "%DEST%\DriveCloner" mkdir "%DEST%\DriveCloner"
 copy /y "%HERE%DriveCloner_XPE.Script" "%DEST%\" >nul || (echo copy failed & pause & exit /b 1)
 copy /y "%SRC%\DriveCloner.exe" "%DEST%\DriveCloner\" >nul
 if exist "%SRC%\chntpw.exe" copy /y "%SRC%\chntpw.exe" "%DEST%\DriveCloner\" >nul
+for %%F in (smartctl.exe drivedb.h smartctl-NOTICE.txt) do if exist "%SRC%\%%F" copy /y "%SRC%\%%F" "%DEST%\DriveCloner\" >nul
 if exist "%SRC%\net-drivers" xcopy /e /i /y /q "%SRC%\net-drivers" "%DEST%\DriveCloner\net-drivers\" >nul
 if exist "%SRC%\extra-tools" xcopy /e /i /y /q "%SRC%\extra-tools" "%DEST%\DriveCloner\extra-tools\" >nul
 if exist "%SRC%\tools-menu.txt" copy /y "%SRC%\tools-menu.txt" "%DEST%\DriveCloner\" >nul

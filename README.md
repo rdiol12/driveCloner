@@ -313,6 +313,19 @@ batch file use `start /wait "" DriveCloner.exe /backup ...` so the script waits 
 
 Tools > **Speed test...** measures a drive and the processor with proven free tools: Microsoft [DiskSpd](https://github.com/microsoft/diskspd) (the engine behind CrystalDiskMark) for sequential and 4 KB random read/write, and 7-Zip's built-in benchmark for one core and all cores (in MIPS, comparable with 7-Zip's published results). A drive letter is tested with a 1 GB file that is deleted afterwards; a whole disk is tested read-only, so nothing is written to a drive you want to recover data from. Both tools are downloaded the first time into a `DriveCloner-tools` folder and work on the rescue USB too.
 
+## Disk health
+
+*Tools → Disk health* shows what a drive reports about itself (SMART): a Good / Caution / Bad verdict,
+temperature, hours powered on, SSD life left, and the sector and error counters that predict a dying
+drive. Before a drive copy or a backup the same check runs on the drives involved. A failing source
+gets a warning and the "keep going past unreadable sectors" option. *Surface scan* reads every sector
+(it writes nothing) and lists the unreadable ones.
+
+It uses `smartctl` from [smartmontools](https://www.smartmontools.org) (GPL-2.0). When it is not next to
+`DriveCloner.exe`, the official 7.5 installer is downloaded once, checked against its SHA-256, and only
+`smartctl.exe` + `drivedb.h` are unpacked. The rescue USB builders copy them along with a notice that
+says where the source is. Without smartctl, Windows' own storage health is used, with fewer details.
+
 ## Releases
 
 Every merge to `main` triggers a GitHub Actions workflow

@@ -136,6 +136,8 @@ rem  restic.exe (encrypted vault backups), when it is next to this script, so va
 if exist "%HERE%restic.exe" copy /y "%HERE%restic.exe" "%MNT%\DriveCloner\" >nul
 rem  bootsect.exe (ADK) so "Repair Windows startup" can rewrite the MBR boot code of Legacy disks.
 if exist "%DT%\%ARCH%\BCDBoot\bootsect.exe" copy /y "%DT%\%ARCH%\BCDBoot\bootsect.exe" "%MNT%\DriveCloner\" >nul
+rem  smartctl.exe + drivedb.h (disk health, smartmontools GPL-2.0) when they are next to this script.
+for %%F in (smartctl.exe drivedb.h smartctl-NOTICE.txt) do if exist "%HERE%%%F" copy /y "%HERE%%%F" "%MNT%\DriveCloner\" >nul
 
 > "%MNT%\Windows\System32\startnet.cmd" echo wpeinit
 >> "%MNT%\Windows\System32\startnet.cmd" echo start "DriveCloner" /wait "%%SystemDrive%%\DriveCloner\DriveCloner.exe"

@@ -538,12 +538,16 @@ namespace DriveCloner
             btnParts.Text = "Partition manager...";
             btnParts.SetBounds(12, 820, 200, 30);
             btnParts.Click += delegate { OpenPartitionManager(); };
+            Button btnHealth = new FluentButton();
+            btnHealth.Text = "Disk health (SMART)...";
+            btnHealth.SetBounds(220, 820, 180, 30);
+            btnHealth.Click += delegate { OpenDiskHealth(-1); };
             Label padBottom = new Label(); padBottom.SetBounds(12, 852, 10, 10);
 
             page.AutoScroll = true;
             page.Controls.AddRange(new Control[] { lc, btnCvConvert, sep, lv, btnVfCreate, btnVfVerify, sep2, lu, btnUniversal, btnBootRepair,
                 sep3, lb, cboBootDisk, btnBootRefresh, btnToUefi, btnToLegacy, sep4, lw, btnWimToVhdx,
-                sep5, ld, btnDeploy, btnPack, btnLibrary, btnInventory, btnReports, btnUnlock, sep6, lk, btnVirus, btnBench, sep7, lpm, btnParts, padBottom });
+                sep5, ld, btnDeploy, btnPack, btnLibrary, btnInventory, btnReports, btnUnlock, sep6, lk, btnVirus, btnBench, sep7, lpm, btnParts, btnHealth, padBottom });
             return page;
         }
 
@@ -5162,6 +5166,7 @@ namespace DriveCloner
                       "and programs that were in the middle of saving recover the way they do after a power cut."
                     : "");
             if (!DiskGate.Confirm(this, dst, "Disk " + dst.Number + " will be completely erased.", details, null)) return;
+            if (!HealthGate(src, dst, chkSkipBad)) return;   // failing source / target? (DiskHealthForm.cs)
 
             bool verify = chkVerify.Checked;
             bool skipBad = chkSkipBad.Checked;
@@ -6011,6 +6016,7 @@ namespace DriveCloner
             DiskInfo disk = cbBkDrive.SelectedItem as DiskInfo;
             if (disk == null) { Info("Pick the drive to back up first."); return; }
             bool img = rbBkImg.Checked;
+            if (!HealthGate(disk, null, img ? chkBkSkipBad : null)) return;   // failing drive? (DiskHealthForm.cs)
             string path = txtBkFile.Text.Trim().Trim('"');
             if (path.Length == 0)
             {
