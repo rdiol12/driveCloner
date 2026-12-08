@@ -211,6 +211,19 @@ drive. *Tools → Save this PC's drivers as a driver pack* fills it from a runni
 
 ---
 
+## BitLocker drives
+
+*Tools → Unlock BitLocker drives* lists every BitLocker drive (with the **Key ID** to look up the
+right recovery key) and unlocks it with its 48-digit recovery key, its password, or its `.BEK` key
+file. Nothing gets around the encryption: without one of those the drive stays locked. A drive stays
+unlocked until the PC restarts. Before a backup or a drive copy reads a disk with a locked drive on it,
+DriveCloner offers to unlock it (file-level backups need it; exact copies work either way).
+
+It uses Windows' own BitLocker WMI provider. On the rescue USB that needs the `WinPE-SecureStartup`
+package, which *Build rescue ISO* and `build-winpe.cmd` add when the ADK has it.
+
+---
+
 ## Backups
 
 ### Resume after a failure

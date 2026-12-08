@@ -697,7 +697,7 @@ namespace DriveCloner
 
     // BitLocker helpers built on manage-bde (present in full Windows; in the rescue environment only when the ISO was
     // built with the WinPE-SecureStartup / WinPE-EnhancedStorage packages, which "Build rescue ISO" now tries to add).
-    internal static class BitLocker
+    internal static partial class BitLocker
     {
         private static string ManageBde { get { return Path.Combine(Environment.SystemDirectory, "manage-bde.exe"); } }
         public static bool Available { get { return File.Exists(ManageBde); } }
