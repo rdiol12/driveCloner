@@ -86,6 +86,23 @@ reuses it. Supported: open and WPA2-Personal networks. Not supported here: WPA3-
 
 If a rescue USB was built without Wi-Fi, the app says so plainly instead of failing cryptically.
 
+## Restoring to a different PC (driver swap)
+
+A Windows restored or cloned from another PC often stops with **INACCESSIBLE_BOOT_DEVICE** on new
+hardware. Tick **"Going into a different PC"** on the *Restore a backup* page (works for `.wim`,
+`.vhd` and `.img` restores), or use **Tools → Make Windows bootable on new hardware** for a Windows
+that is already on a drive. It uses Windows' own tools, in the rescue USB and in normal Windows:
+
+- **DISM `/Add-Driver`** adds, offline: the model's pack from `DriverPacks\<Manufacturer>\<Model>`,
+  a shared `DriverPacks\Common` pack (good place for Intel RST/VMD), the third-party drivers the
+  running system loaded for this PC, and any folders you pick.
+- **reg.exe** sets Windows' own disk controller drivers (AHCI, NVMe, Intel RST/VMD, RAID, IDE,
+  Hyper-V) to start at boot and removes their `StartOverride` — Microsoft's fix for switching a PC
+  between IDE/RAID/AHCI. Only drivers whose `.sys` is present are touched.
+
+`DriverPacks` is looked for next to `DriveCloner.exe`, next to the image, and in the root of every
+drive. *Tools → Save this PC's drivers as a driver pack* fills it from a running PC.
+
 ---
 
 ## Releases
