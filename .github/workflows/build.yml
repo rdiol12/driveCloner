@@ -183,6 +183,13 @@ jobs:
         if: always()
         run: python3 ci/boot-screenshots.py DriveClonerPE.iso shots/bios --bios
 
+      - name: Print the screenshots into the log (base64, for tools that cannot download artifacts)
+        if: always()
+        run: |
+          for f in $(find shots -name '*.png' | sort); do
+            echo "::group::$f"; echo "PNG-BEGIN $f"; base64 -w0 "$f"; echo; echo "PNG-END $f"; echo "::endgroup::"
+          done
+
       - name: Upload the screenshots
         if: always()
         uses: actions/upload-artifact@v4

@@ -16,7 +16,7 @@ What it does:
 
 Only the Python standard library is used.
 """
-import argparse, hashlib, json, os, shutil, socket, struct, subprocess, sys, tempfile, time
+import argparse, hashlib, json, os, shutil, socket, struct, subprocess, sys, tempfile, time, zlib
 
 
 def find_ovmf():
@@ -70,6 +70,51 @@ def png_size(path):
     with open(path, "rb") as f:
         head = f.read(24)
     return struct.unpack(">II", head[16:24])
+
+
+def png_pixels(path):
+    """Decode an 8-bit RGB/RGBA non-interlaced PNG (what QEMU writes) into (w, h, bpp, bytes)."""
+    with open(path, "rb") as f:
+        data = f.read()
+    pos, idat, w = 8, b"", 0
+    while pos < len(data):
+        ln, typ = struct.unpack(">I4s", data[pos:pos + 8])
+        body = data[pos + 8:pos + 8 + ln]
+        if typ == b"IHDR":
+            w, h, depth, ctype = struct.unpack(">IIBB", body[:10])
+            bpp = {2: 3, 6: 4}[ctype]
+        elif typ == b"IDAT":
+            idat += body
+        pos += 12 + ln
+    raw, stride = zlib.decompress(idat), w * bpp
+    out, prev = bytearray(), bytearray(stride)
+    i = 0
+    for _ in range(h):
+        ft, line = raw[i], bytearray(raw[i + 1:i + 1 + stride])
+        i += 1 + stride
+        for x in range(stride):
+            a = line[x - bpp] if x >= bpp else 0
+            b = prev[x]
+            c = prev[x - bpp] if x >= bpp else 0
+            if ft == 1: line[x] = (line[x] + a) & 255
+            elif ft == 2: line[x] = (line[x] + b) & 255
+            elif ft == 3: line[x] = (line[x] + ((a + b) >> 1)) & 255
+            elif ft == 4:
+                p_ = a + b - c; pa, pb, pc = abs(p_ - a), abs(p_ - b), abs(p_ - c)
+                line[x] = (line[x] + (a if pa <= pb and pa <= pc else b if pb <= pc else c)) & 255
+        out += line
+        prev = line
+    return w, h, bpp, bytes(out)
+
+
+def changed_fraction(p1, p2):
+    """Share of pixels that differ between two screenshots (1.0 when the size differs)."""
+    w1, h1, b1, d1 = png_pixels(p1)
+    w2, h2, b2, d2 = png_pixels(p2)
+    if (w1, h1, b1) != (w2, h2, b2):
+        return 1.0
+    diff = sum(1 for k in range(0, len(d1), b1 * 4) if d1[k:k + 3] != d2[k:k + 3])  # every 4th pixel
+    return diff / (len(d1) / (b1 * 4))
 
 
 class Vm:
@@ -126,8 +171,8 @@ def main():
     ap.add_argument("out")
     ap.add_argument("--bios", action="store_true", help="legacy BIOS (SeaBIOS) instead of UEFI")
     ap.add_argument("--steps", help="JSON list of steps to run once the screen has settled")
-    ap.add_argument("--boot-timeout", type=int, default=900, help="seconds to wait for the screen to settle")
-    ap.add_argument("--settle", type=int, default=4, help="identical screenshots in a row that mean 'settled'")
+    ap.add_argument("--boot-timeout", type=int, default=600, help="seconds to wait for the screen to settle")
+    ap.add_argument("--settle", type=int, default=3, help="identical screenshots in a row that mean 'settled'")
     ap.add_argument("--interval", type=float, default=8)
     ap.add_argument("--mem", default="4096")
     ap.add_argument("--res", default="1280x800", help="screen size offered to the firmware (UEFI only)")
@@ -180,20 +225,27 @@ def main():
         vm.key("ret")
         time.sleep(1)
 
+    # Settled = the screen changes by less than 0.5% (a ticking clock or spinner is fine) several shots in a row.
     n, last, same, settled = 0, None, 0, False
+    probe = os.path.join(tmp, "probe.png")
     while time.time() - t0 < a.boot_timeout:
         time.sleep(a.interval)
-        p = os.path.join(out, f"boot-{n:02d}.png")
-        h = vm.shot(p)
-        if h == last:
+        vm.shot(probe)
+        frac = 1.0 if last is None else changed_fraction(last, probe)
+        if frac < 0.005:
             same += 1
-            os.remove(p)  # keep only screens that changed
         else:
-            same, last = 0, h
-            log(f"screen changed -> {os.path.basename(p)} ({vm.w}x{vm.h})")
+            same = 0
+        if frac > 0.02:  # keep only shots that show something new
+            p = os.path.join(out, f"boot-{n:02d}.png")
+            shutil.copy(probe, p)
+            log(f"screen changed {frac:.0%} -> {os.path.basename(p)} ({vm.w}x{vm.h})")
             n += 1
-        if same >= a.settle and n > 2:
+        last = os.path.join(tmp, "last.png")
+        shutil.copy(probe, last)
+        if same >= a.settle and n >= 2:
             settled = True
+            shutil.copy(probe, os.path.join(out, f"boot-{n:02d}-settled.png"))
             break
         if qemu.poll() is not None:
             log("QEMU exited: " + qemu.stdout.read().decode(errors="replace"))
