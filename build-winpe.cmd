@@ -102,7 +102,7 @@ for %%P in (WMI NetFx Scripting PowerShell StorageWMI DismCmdlets) do (
 )
 
 rem --- ARM64 only: x64 emulation, so x64 programs (and x64 parts of .NET / PowerShell) can run in ARM64 WinPE.
-rem  The component exists only in newer ADKs (10.1.25398.1 republished Jan 2025, 10.1.26100.2454 and later).
+rem  The component exists only in newer ADKs (Microsoft added it in early 2025).
 if "%ARCH%"=="arm64" (
     if exist "%OCS%\WinPE-x64-Support.cab" (
         echo Adding WinPE-x64-Support ...

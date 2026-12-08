@@ -57,7 +57,7 @@ build-winpe.cmd arm64
 
 This produces `DriveClonerPE-arm64.iso`. **It has not been tested on real ARM hardware yet.**
 
-- **ADK:** needs a recent Windows ADK + WinPE add-on (10.1.26100.2454 or later). Older ones lack
+- **ADK:** needs a recent Windows ADK + WinPE add-on (early 2025 or newer). Older ones lack
   the `WinPE-x64-Support` component (x64 emulation inside ARM64 WinPE); the script warns and builds
   without it.
 - **Drivers:** ARM laptops need their maker's **ARM64** drivers for the disk, network and USB ports.
