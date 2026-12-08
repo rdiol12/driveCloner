@@ -420,12 +420,16 @@ namespace DriveCloner
 
             Label lu = new Label();
             lu.Text = "Universal Restore: inject drivers into an already-restored/cloned Windows so it boots on DIFFERENT hardware " +
-                      "(fixes the \"INACCESSIBLE_BOOT_DEVICE\" blue screen after moving a system to another PC):";
+                      "(INACCESSIBLE_BOOT_DEVICE after a move) - or repair a Windows that no longer starts (boot menu, EFI partition, MBR):";
             lu.SetBounds(12, 210, 722, 36);
             Button btnUniversal = new FluentButton();
             btnUniversal.Text = "Make Windows bootable on new hardware...";
             btnUniversal.SetBounds(12, 250, 300, 30);
             btnUniversal.Click += delegate { InjectDriversIntoWindows(); };
+            Button btnBootRepair = new FluentButton();
+            btnBootRepair.Text = "Repair Windows startup...";
+            btnBootRepair.SetBounds(320, 250, 220, 30);
+            btnBootRepair.Click += delegate { StartBootRepair(); };
 
             Label sep3 = new Label(); sep3.BorderStyle = BorderStyle.Fixed3D; sep3.SetBounds(12, 296, 722, 2);
             sep3.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -505,12 +509,23 @@ namespace DriveCloner
             btnUnlock.Text = "Unlock BitLocker drives...";
             btnUnlock.SetBounds(398, 632, 200, 30);
             btnUnlock.Click += delegate { UnlockBitLocker(); };
-            Label padBottom = new Label(); padBottom.SetBounds(12, 664, 10, 10);
+
+            // ---- checking a PC: proven free tools, downloaded on demand ----
+            Label sep6 = new Label(); sep6.BorderStyle = BorderStyle.Fixed3D; sep6.SetBounds(12, 676, 722, 2);
+            sep6.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            Label lk = new Label();
+            lk.Text = "Check a PC: scan a Windows drive for viruses while it is not running (ClamAV, or this PC's Microsoft Defender).";
+            lk.SetBounds(12, 688, 722, 20);
+            Button btnVirus = new FluentButton();
+            btnVirus.Text = "Scan a drive for viruses...";
+            btnVirus.SetBounds(12, 712, 200, 30);
+            btnVirus.Click += delegate { using (AntivirusForm f = new AntivirusForm()) f.ShowDialog(this); };
+            Label padBottom = new Label(); padBottom.SetBounds(12, 744, 10, 10);
 
             page.AutoScroll = true;
-            page.Controls.AddRange(new Control[] { lc, btnCvConvert, sep, lv, btnVfCreate, btnVfVerify, sep2, lu, btnUniversal,
+            page.Controls.AddRange(new Control[] { lc, btnCvConvert, sep, lv, btnVfCreate, btnVfVerify, sep2, lu, btnUniversal, btnBootRepair,
                 sep3, lb, cboBootDisk, btnBootRefresh, btnToUefi, btnToLegacy, sep4, lw, btnWimToVhdx,
-                sep5, ld, btnDeploy, btnPack, btnLibrary, btnInventory, btnReports, btnUnlock, padBottom });
+                sep5, ld, btnDeploy, btnPack, btnLibrary, btnInventory, btnReports, btnUnlock, sep6, lk, btnVirus, padBottom });
             return page;
         }
 
