@@ -127,6 +127,7 @@ namespace DriveCloner
         private readonly Button btnRecShowOnLogin = new FluentButton();
         private readonly Button btnRecHideFromLogin = new FluentButton();
         private readonly Button btnRecDeleteUser = new FluentButton();
+        private readonly Button btnRecNewSid = new FluentButton();
         private readonly TextBox txtRecNewUser = new TextBox();
         private readonly CheckBox chkRecNewUserAdmin = new FluentCheck();
         private readonly Button btnRecCreateUser = new FluentButton();
@@ -1505,6 +1506,10 @@ namespace DriveCloner
 
             btnRecDeleteUser.Text = "Delete Local User";
             btnRecDeleteUser.SetBounds(12, 258, 160, 27);
+
+            btnRecNewSid.Text = "New Machine SID...";
+            btnRecNewSid.SetBounds(180, 258, 210, 27);
+            btnRecNewSid.Click += delegate { StartNewSid(); };
             btnRecDeleteUser.Click += delegate { StartDeleteLocalUser(); };
 
             Label lNewUser = new Label();
@@ -1528,7 +1533,7 @@ namespace DriveCloner
                 l1, cbRecTargetDrive, btnRecRefreshDrives, btnRecAttachImage, btnRecAttachVm, btnRecDetachImage, btnRecReclaimZeros, lblRecUtilmanStatus,
                 btnRecEnableUtilman, btnRecRestoreUtilman, btnRecAuditSam, btnRecExtractHashes, btnRecExtractImage,
                 sep, l2, lUser, cbRecLocalUsers, btnRecLoadLocal, btnRecEnableLive, btnRecDisableLive,
-                btnRecMakeAdmin, btnRecRemoveAdmin, btnRecShowOnLogin, btnRecHideFromLogin, btnRecDeleteUser,
+                btnRecMakeAdmin, btnRecRemoveAdmin, btnRecShowOnLogin, btnRecHideFromLogin, btnRecDeleteUser, btnRecNewSid,
                 lPass, txtRecNewPass, btnRecResetPass, btnRecOfflineReset,
                 lNewUser, txtRecNewUser, chkRecNewUserAdmin, btnRecCreateUser, btnRecRenameUser
             });
@@ -1850,6 +1855,40 @@ namespace DriveCloner
                 if (string.Equals(recAttachedVhd, target, StringComparison.OrdinalIgnoreCase)) recAttachedVhd = null;
                 j.Summary = "Detached " + Path.GetFileName(target) + ". Changes are flushed to the disk file; the VM that owns it can start again.";
             }, delegate { RefreshRecoveryDrives(); });
+        }
+
+        // Gives the selected Windows (offline, or this PC) a new machine SID through Sysprep /generalize - see NewSid.cs.
+        private void StartNewSid()
+        {
+            if (job != null && !job.Finished) { Info("Another operation is still running."); return; }
+            string root = SelectedRecoveryRoot();
+            if (root == null) { Info("Select the Windows partition to give a new SID first (the drop-down at the top of this page)."); return; }
+            bool here = NewSid.IsRunningWindows(root);
+            string problem;
+            Cursor = Cursors.WaitCursor;
+            try { problem = NewSid.Problem(null, root); } finally { Cursor = Cursors.Default; }
+            if (problem != null) { Info(problem); return; }
+            NewSidOptions opts;
+            using (NewSidForm f = new NewSidForm(root, here))
+            {
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                opts = f.Options;
+            }
+            StartOp(delegate(Job j)
+            {
+                if (here)
+                {
+                    NewSid.RunNow(j, opts);
+                    j.Summary = "Sysprep is giving this PC a new SID; it restarts into a short Windows setup.";
+                }
+                else
+                {
+                    NewSid.Schedule(j, root, opts);
+                    j.Summary = "The Windows on " + root + " gets a new SID on its next start: it runs Sysprep, restarts, and goes through a short " +
+                                "Windows setup before the sign-in screen.\r\n\r\nIf it fails, Windows starts normally and leaves " +
+                                "DriveCloner-NewSid-FAILED.txt on its drive (log: Windows\\Temp\\DriveCloner-NewSid.log).";
+                }
+            });
         }
 
         private string SelectedRecoveryRoot()
