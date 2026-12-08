@@ -101,6 +101,7 @@ namespace DriveCloner
         private readonly Button btnRsOpen = new FluentButton();
         private string openedChild;
         private string openedMount;
+        private bool copyingOut;      // the "Restore files" copy runs while its backup is open
 
         // "Recovery & Accounts" tab controls
         private readonly ComboBox cbRecTargetDrive = new FluentCombo();
@@ -3058,10 +3059,10 @@ namespace DriveCloner
             hint.SetBounds(12, 232, 270, 44);
             hint.ForeColor = Theme.Sub;
 
-            btnRsOpen.Text = "Open to copy files";
+            btnRsOpen.Text = "Restore files...";
             btnRsOpen.SetBounds(290, 240, 150, 30);
             btnRsOpen.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnRsOpen.Click += delegate { if (openedChild != null || openedMount != null) CloseOpenedBackup(); else StartOpenBackup(); };
+            btnRsOpen.Click += delegate { if (openedChild != null || openedMount != null) ShowFileBrowser(); else StartOpenBackup(); };
 
             btnRsCheck.Text = "Check this backup";
             btnRsCheck.SetBounds(446, 240, 132, 30);
@@ -6641,18 +6642,22 @@ namespace DriveCloner
                 return;
             }
 
-            if (!Vhd.IsVhdName(path))
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext != ".vhd" && ext != ".vhdx")
             {
-                Info("Only .vhd and .wim backups can be opened here. To get files out of an .img, open it with 7-Zip " +
-                     "(\"Open archive\"), or restore it onto a spare drive.");
+                // a raw .img cannot be attached by Windows; 7-Zip (free) can browse and extract from it
+                string fm = FileRestore.SevenZipFm();
+                if (fm != null)
+                {
+                    try { Process.Start(fm, "\"" + path + "\""); AppendLog("Opened " + Path.GetFileName(path) + " in 7-Zip to copy files out."); return; }
+                    catch (Exception ex) { Info("7-Zip could not be started: " + ex.Message); return; }
+                }
+                Info("Windows cannot open a raw .img backup by itself. Put 7-Zip (free, 7zFM.exe) in a \"7-Zip\" folder next to " +
+                     "DriveCloner.exe or in \\Tools\\7-Zip on the USB, and this button opens the image in it. Or restore it onto a spare drive.");
                 return;
             }
-            if (Vhd.DataLength(path) < 0)
-            {
-                Info("This .vhd is not a fixed-size virtual disk (such as the ones DriveCloner makes), or it is open in another program.");
-                return;
-            }
-            string child = Path.Combine(OpenedFolder, "open-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".vhd");
+            // .vhd (DriveCloner's own fixed ones, and dynamic ones) and Hyper-V .vhdx: opened through a child disk of the same kind
+            string child = Path.Combine(OpenedFolder, "open-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ext);
             StartOp(delegate(Job j) { OpenVhdWork(j, path, child); });
         }
 
@@ -6717,6 +6722,68 @@ namespace DriveCloner
             }
         }
 
+        // "Restore files": the in-app browser over the opened backup (the rescue USB has no Explorer). Ticked files are
+        // copied out by a normal job; the browser comes back afterwards until the user closes the backup.
+        private void ShowFileBrowser()
+        {
+            if (openedChild == null && openedMount == null) return;
+            List<KeyValuePair<string, string>> roots = OpenedRoots();
+            if (roots.Count == 0)
+            {
+                Info("The opened backup has no partition with a drive letter (hidden, BitLocker-encrypted, or a file system Windows " +
+                     "cannot read). It will be closed.");
+                CloseOpenedBackup();
+                return;
+            }
+            string name = Path.GetFileName(RestorePath());
+            List<string> items;
+            string dest;
+            bool skip;
+            using (FileRestoreForm f = new FileRestoreForm(name, roots))
+            {
+                DialogResult r = f.ShowDialog(this);
+                if (r != DialogResult.OK)
+                {
+                    if (f.KeepOpen) AppendLog("The backup stays open for Explorer - press \"Browse opened backup\" to close it.");
+                    else CloseOpenedBackup();
+                    return;
+                }
+                items = new List<string>(f.Picked);
+                dest = f.Destination;
+                skip = f.SkipExisting;
+            }
+            copyingOut = true;
+            try { StartOp(delegate(Job j) { FileRestore.CopyOut(j, items, dest, skip); }, delegate { BeginInvoke(new Action(ShowFileBrowser)); }); }
+            finally { copyingOut = false; }
+        }
+
+        private List<KeyValuePair<string, string>> OpenedRoots()
+        {
+            List<KeyValuePair<string, string>> roots = new List<KeyValuePair<string, string>>();
+            if (openedMount != null)
+            {
+                roots.Add(new KeyValuePair<string, string>(openedMount, Path.GetFileName(RestorePath())));
+                return roots;
+            }
+            try
+            {
+                foreach (DiskInfo d in Inventory.List())
+                {
+                    if (!string.Equals(d.Location, openedChild, StringComparison.OrdinalIgnoreCase)) continue;
+                    foreach (PartInfo p in d.Parts)
+                    {
+                        if (p.Letter == '\0') continue;
+                        string root = p.Letter + ":\\", label = "";
+                        try { label = new DriveInfo(root).VolumeLabel; } catch (Exception) { }
+                        roots.Add(new KeyValuePair<string, string>(root, p.Letter + ":  " + (label.Length > 0 ? label : "Partition " + p.Number) +
+                                                                         (HasWindowsFolder(p.Letter) ? " (Windows)" : "")));
+                    }
+                }
+            }
+            catch (Exception) { }
+            return roots;
+        }
+
         private void CloseOpenedBackup()
         {
             if (openedChild == null && openedMount == null) return;
@@ -6734,7 +6801,7 @@ namespace DriveCloner
                     Wim.Unmount(openedMount);
                     openedMount = null;
                 }
-                btnRsOpen.Text = "Open to copy files";
+                btnRsOpen.Text = "Restore files...";
                 AppendLog("The opened backup was closed.");
                 RefreshDisks(true);
             }
@@ -7349,7 +7416,7 @@ namespace DriveCloner
         private void StartOp(Action<Job> work, Action onSuccessUi)
         {
             if (job != null) return;
-            if (openedChild != null || openedMount != null)
+            if (!copyingOut && (openedChild != null || openedMount != null))
             {
                 Info("A backup is currently open to copy files out. Press \"Close opened backup\" first.");
                 return;
@@ -7470,17 +7537,19 @@ namespace DriveCloner
                     {
                         if (current.OpenedIsWim) openedMount = current.Opened;
                         else openedChild = current.Opened;
-                        btnRsOpen.Text = "Close opened backup";
+                        btnRsOpen.Text = "Browse opened backup";
                     }
                     if (chkShutdown.Checked)
                     {
                         ShutDown();
                         return;
                     }
-                    if (current.Summary != null)
+                    bool browse = current.Opened != null && current.OpenPath != null;   // an opened backup: the file browser takes over
+                    if (current.Summary != null && !browse)
                         MessageBox.Show(this, current.Summary, "DriveCloner", MessageBoxButtons.OK,
                             current.SummaryIsWarning ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
-                    if (current.OpenPath != null)
+                    if (browse) BeginInvoke(new Action(ShowFileBrowser));
+                    else if (current.OpenPath != null)
                     {
                         try { Process.Start("explorer.exe", "\"" + current.OpenPath + "\""); } catch (Exception) { }
                     }
