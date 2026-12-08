@@ -66,6 +66,9 @@ namespace DriveCloner
         private readonly ComboBox cbRsEdition = new FluentCombo();
         private readonly ComboBox cbRsDrive = new FluentCombo();
         private readonly CheckBox chkRsOption = new FluentCheck();
+        private readonly CheckBox chkRsSwap = new FluentCheck();       // restore to different hardware (driver swap)
+        private readonly LinkLabel lnkRsSwap = new LinkLabel();
+        private static SwapOptions restoreSwap;                         // snapshot for the running restore; null = off
         private readonly Button btnRsStart = new FluentButton();
         private string rsMode = "";
         // "Boot USB" tab
@@ -1070,55 +1073,60 @@ namespace DriveCloner
         }
 
         // Universal Restore: add drivers to an offline (restored/cloned) Windows so it boots on other hardware.
+        // Tools > "Make Windows bootable on new hardware": the driver swap for a Windows that is already on a drive.
         private void InjectDriversIntoWindows()
         {
             if (job != null && !job.Finished) { Info("Another operation is still running."); return; }
-            string winFolder;
-            using (FolderBrowserDialog fb = new FolderBrowserDialog())
+            SwapOptions o;
+            string root;
+            using (HardwareSwapForm f = new HardwareSwapForm(HardwareSwap.ForRestore, true, null))
             {
-                fb.Description = "Select the WINDOWS folder of the restored/cloned install (e.g. E:\\Windows).";
-                if (fb.ShowDialog(this) != DialogResult.OK) return;
-                winFolder = fb.SelectedPath;
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                o = f.Options;
+                root = f.TargetRoot;
             }
-            if (!Directory.Exists(Path.Combine(winFolder, "System32")))
-            { Info("That folder does not look like a Windows folder (no System32 inside). Pick the install's \\Windows folder."); return; }
-            string imageRoot = Directory.GetParent(winFolder).FullName;
-            if (!imageRoot.EndsWith("\\")) imageRoot += "\\";
-
-            string driversDir;
-            DialogResult useThisPc = MessageBox.Show(this,
-                "Use THIS computer's own drivers?\r\n\r\n" +
-                "Yes - this PC's drivers (use when the restored Windows will run on hardware like this machine).\r\n" +
-                "No - pick a driver folder or vendor WinPE/driver pack instead.",
-                "Universal Restore - driver source", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-            if (useThisPc == DialogResult.Cancel) return;
-            if (useThisPc == DialogResult.Yes)
-            {
-                driversDir = Path.Combine(Path.GetPathRoot(Environment.SystemDirectory), @"Windows\System32\DriverStore\FileRepository");
-            }
-            else
-            {
-                using (FolderBrowserDialog fb = new FolderBrowserDialog())
-                {
-                    fb.Description = "Select the folder of drivers (.inf files, any subfolders) to inject.";
-                    if (fb.ShowDialog(this) != DialogResult.OK) return;
-                    driversDir = fb.SelectedPath;
-                }
-            }
-            if (!Directory.Exists(driversDir) || Directory.GetFiles(driversDir, "*.inf", SearchOption.AllDirectories).Length == 0)
-            { Info("No .inf drivers were found in that folder."); return; }
-
             StartOp(delegate(Job j)
             {
-                j.Begin("Injecting drivers into the restored Windows", 0);
-                j.Log("Target: " + imageRoot + "   Drivers: " + driversDir);
-                StringBuilder o = new StringBuilder();
-                int rc = Proc.Run(Path.Combine(Environment.SystemDirectory, "dism.exe"),
-                                  "/Image:\"" + imageRoot + "\" /Add-Driver /Driver:\"" + driversDir + "\" /Recurse /ForceUnsigned", j, null, o);
-                if (rc != 0) throw new IOException("dism /Add-Driver failed (exit " + rc + "): " + Proc.Tail(o, 6));
-                j.Summary = "Drivers were injected into the Windows at " + imageRoot + ". It should now boot on that hardware " +
-                            "(for Intel VMD/RST machines, also set SATA/VMD mode in that PC's BIOS to match).";
+                j.ShowBytes = false;
+                j.Note("Target", root);
+                SwapReport r = HardwareSwap.Apply(j, root, o, null);
+                j.SummaryIsWarning = r.Problems.Count > 0;
+                j.Summary = "The Windows on " + root + " was prepared for this PC.\r\n\r\n" + r.Text() +
+                            "\r\n\r\nIf it still does not start: set the disk mode in this PC's firmware (BIOS) setup to AHCI, or add the " +
+                            "Intel RST/VMD driver for this model as a driver folder and run this again.";
             });
+        }
+
+        // Restore page "Choose drivers..." link: which drivers the driver swap adds after the restore.
+        private void ChooseRestoreDrivers()
+        {
+            using (HardwareSwapForm f = new HardwareSwapForm(HardwareSwap.ForRestore, false, RestorePath()))
+            {
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                bool on = HardwareSwap.ForRestore.Enabled;
+                SwapOptions o = f.Options;
+                HardwareSwap.ForRestore.ModelPack = o.ModelPack;
+                HardwareSwap.ForRestore.ThisPc = o.ThisPc;
+                HardwareSwap.ForRestore.StorageFix = o.StorageFix;
+                HardwareSwap.ForRestore.Folders = o.Folders;
+                HardwareSwap.ForRestore.Enabled = on;
+                chkRsSwap.Checked = true;
+            }
+        }
+
+        // After a whole-drive restore: the lettered partition on that disk that holds Windows, or null.
+        private static string RestoredWindowsRoot(DiskInfo dst)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                DiskInfo now = null;
+                try { now = Inventory.Find(dst.Number); } catch (Exception) { }
+                if (now != null && !now.IsOffline)
+                    foreach (PartInfo p in now.Parts)
+                        if (p.Letter != '\0' && File.Exists(p.Letter + ":\\Windows\\System32\\config\\SYSTEM")) return p.Letter + ":\\";
+                Thread.Sleep(1500);
+            }
+            return null;
         }
 
         private static char FirstFreeLetter(char[] exclude)
@@ -2991,28 +2999,37 @@ namespace DriveCloner
 
             chkRsOption.SetBounds(12, 176, 722, 22);
 
+            chkRsSwap.Text = "Going into a different PC: add this PC's drivers so Windows starts (driver swap)";
+            chkRsSwap.SetBounds(12, 200, 560, 22);
+            chkRsSwap.CheckedChanged += delegate { HardwareSwap.ForRestore.Enabled = chkRsSwap.Checked; };
+            lnkRsSwap.Text = "Choose drivers...";
+            lnkRsSwap.TextAlign = ContentAlignment.MiddleRight;
+            lnkRsSwap.SetBounds(580, 200, 154, 22);
+            lnkRsSwap.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            lnkRsSwap.LinkClicked += delegate { ChooseRestoreDrivers(); };
+
             Label hint = new Label();
             hint.Text = "Browse... starts in the IMAGES partition of your boot USB, or a Backups folder.";
-            hint.SetBounds(12, 208, 270, 44);
+            hint.SetBounds(12, 232, 270, 44);
             hint.ForeColor = Theme.Sub;
 
             btnRsOpen.Text = "Open to copy files";
-            btnRsOpen.SetBounds(290, 216, 150, 30);
+            btnRsOpen.SetBounds(290, 240, 150, 30);
             btnRsOpen.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnRsOpen.Click += delegate { if (openedChild != null || openedMount != null) CloseOpenedBackup(); else StartOpenBackup(); };
 
             btnRsCheck.Text = "Check this backup";
-            btnRsCheck.SetBounds(446, 216, 132, 30);
+            btnRsCheck.SetBounds(446, 240, 132, 30);
             btnRsCheck.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnRsCheck.Click += delegate { StartCheckBackup(); };
 
             btnRsStart.Text = "Restore";
-            btnRsStart.SetBounds(584, 216, 150, 30);
+            btnRsStart.SetBounds(584, 240, 150, 30);
             btnRsStart.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnRsStart.Click += delegate { StartRestore(); };
 
             page.Controls.AddRange(new Control[] { l1, txtRsFile, btnRsNet, btnRsBrowse, lblRsKind, lblRsEdition, cbRsEdition, l2, cbRsDrive,
-                                                   chkRsOption, hint, btnRsOpen, btnRsCheck, btnRsStart });
+                                                   chkRsOption, chkRsSwap, lnkRsSwap, hint, btnRsOpen, btnRsCheck, btnRsStart });
             UpdateRestoreMode(false);
             return page;
         }
@@ -5511,6 +5528,23 @@ namespace DriveCloner
                 "both have the same disk ID - unplug one of them.");
             string grown = GrowLastPartition(job, dst, BackupDataLength(path));
             if (grown != null) sum.Append("\r\n\r\n").Append(grown);
+            SwapOptions swap = restoreSwap;
+            if (swap != null)
+            {
+                string winRoot = RestoredWindowsRoot(dst);
+                if (winRoot == null)
+                {
+                    sum.Append("\r\n\r\nDriver swap NOT done: Windows on disk " + dst.Number + " did not get a drive letter (or the disk stayed " +
+                               "offline). Use Tools > \"Make Windows bootable on new hardware...\" once it shows up.");
+                    job.SummaryIsWarning = true;
+                }
+                else
+                {
+                    SwapReport r = HardwareSwap.Apply(job, winRoot, swap, path);
+                    sum.Append("\r\n\r\n").Append(r.Text());
+                    if (r.Problems.Count > 0) job.SummaryIsWarning = true;
+                }
+            }
             job.Summary = sum.ToString();
         }
 
@@ -6241,6 +6275,7 @@ namespace DriveCloner
                 delegate
                 {
                     if (!ConfirmSysprepBeforeRestore(restoreSysprep, Path.GetFileName(path))) return;
+                    restoreSwap = chkRsSwap.Checked ? HardwareSwap.ForRestore.Copy() : null;
                     if (isWim) StartApplyWim(path, disk, legacy);
                     else StartRestoreImage(disk, path, legacy);
                 });
@@ -6731,6 +6766,9 @@ namespace DriveCloner
             string firmware = legacy ? "BIOS" : "UEFI";
             bool hasWindows = false;
             List<string> provisionProblems = new List<string>();
+            SwapOptions swap = restoreSwap;
+            SwapReport swapReport = null;
+            if (swap != null && Provisioning.Current.Enabled && Provisioning.Current.DriverPack) swap.ModelPack = false;   // already added
             job.Note("Source", wimPath + "  [image " + edition.Index + ": " + edition.Name + "]");
             job.Note("Target", "Disk " + dst.Number + " - " + dst.Name + " - SN " + dst.Serial + " - " + Util.Size(dst.Size));
             job.Note("Verify", "quick check (size vs. stored checksum + readable header); full checksum verify only if DISM fails - use \"Check this backup\" for a full check");
@@ -6765,6 +6803,7 @@ namespace DriveCloner
                     job.Log("Boot files written (" + firmware + ").");
                     // answer file, first-boot tasks, provisioning package and the model's driver pack (only when switched on)
                     provisionProblems = Provisioning.Apply(job, win + ":\\", Provisioning.Current, wimPath);
+                    if (swap != null) swapReport = HardwareSwap.Apply(job, win + ":\\", swap, wimPath);
                 }
                 try { DiskPart.RemoveLetter(sys); } catch (Exception) { }
             });
@@ -6790,6 +6829,11 @@ namespace DriveCloner
                     foreach (string p in provisionProblems) sum.Append("\r\n  - ").Append(p);
                     job.SummaryIsWarning = true;
                 }
+            }
+            if (swapReport != null)
+            {
+                sum.Append("\r\n\r\n").Append(swapReport.Text());
+                if (swapReport.Problems.Count > 0) job.SummaryIsWarning = true;
             }
             job.Summary = sum.ToString();
         }
