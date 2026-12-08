@@ -65,6 +65,9 @@ namespace DriveCloner
             {
                 try { SetProcessDPIAware(); } catch (Exception) { }
             }
+            // Command line (scheduled task, scripts, the rescue USB): DriveCloner.exe /backup ..., /schedule "<name>". No window.
+            if (Cli.Wants(args)) return Cli.Run(args, IsAdmin());
+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
