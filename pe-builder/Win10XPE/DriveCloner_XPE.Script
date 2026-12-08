@@ -1,0 +1,60 @@
+﻿[Main]
+Title=DriveCloner
+Type=XPEPlugin
+Description=DriveCloner backup / restore / clone / new SID, started on the desktop at boot. Adds .NET by itself; also tick the MS PowerShell plugin (Win10XPE Addon pack, Components). Put a "DriveCloner" folder with DriveCloner.exe next to this script (install-plugin.cmd does it).
+Author=DriveCloner
+Date=2026.12.08
+Credits=Win10XPE by ChrisR and TheOven.org
+Contact=https://github.com/rdiol12/driveCloner
+Version=001
+Level=5
+Download_Level=2
+Selected=True
+Mandatory=False
+NoWarning=False
+History001=Initial plugin
+
+[Interface]
+Shortcut_Bevel=Shortcut_Bevel,1,12,4,6,190,140
+Desktop_CheckBox="Desktop Shortcut",1,3,10,10,170,18,True,"__Add a DriveCloner icon on the desktop"
+StartMenu_CheckBox="Start Menu Shortcut",1,3,10,28,170,18,True,"__Add DriveCloner to the Start menu"
+TaskBpin_CheckBox="Pin To TaskBar",1,3,10,46,170,18,True,"__Pin DriveCloner to the taskbar"
+StartMpin_CheckBox="Pin To StartMenu",1,3,10,64,170,18,True,"__Pin DriveCloner to Start"
+AutoRun_CheckBox="Open DriveCloner at startup",1,3,10,82,180,18,True,"__Start DriveCloner when the desktop appears"
+StartMenuFolder_TextBox="Start Menu Folder:",1,0,10,118,170,18,Backup,"__Start Menu folder"
+NetDrivers_CheckBox="Add the bundled network drivers (net-drivers)",1,3,210,10,330,18,True,"__Copies DriveCloner\net-drivers so the app can load them"
+Info_TextLabel="Files come from the DriveCloner folder next to this script.",1,1,210,40,330,18,8,Normal
+
+[Variables]
+%ProgramTitle%=DriveCloner
+%ProgramExe%=DriveCloner.exe
+%ProgramFolder%=DriveCloner
+%Source%=%ScriptDir%\DriveCloner
+
+[Process]
+Echo,"Processing %ScriptTitle%..."
+If,Not,ExistFile,%Source%\%ProgramExe%,Halt,"DriveCloner.exe was not found in %Source%. Run install-plugin.cmd from the DriveCloner repository, or copy DriveCloner.exe there."
+// DriveCloner is a .NET Framework 4 program: add Win10XPE's .NET feature if this build doesn't have it yet
+// (the same two lines Win10XPE's own PowerShell plugin uses).
+Iniread,%ProjectDir%\Script.Project,Features,DotNET,%DotNET%
+If,%DotNET%,Equal,False,Exec,%ProjectDir%\Features\DotNET.script,Process
+//--
+If,ExistDir,%Target_Prog%\%ProgramFolder%,DirDeleteQ,%Target_Prog%\%ProgramFolder%
+DirMake,%Target_Prog%\%ProgramFolder%
+FileCopy,%Source%\%ProgramExe%,%Target_Prog%\%ProgramFolder%
+If,ExistFile,%Source%\chntpw.exe,FileCopy,%Source%\chntpw.exe,%Target_Prog%\%ProgramFolder%
+If,%NetDrivers_CheckBox%,Equal,True,If,ExistDir,%Source%\net-drivers,DirCopy,%Source%\net-drivers,%Target_Prog%\%ProgramFolder%
+//--
+Run,%ScriptFile%,Add_Shortcuts
+If,%AutoRun_CheckBox%,Equal,True,Run,%ScriptFile%,Add_AutoRun
+
+[Add_Shortcuts]
+If,%Desktop_CheckBox%,Equal,True,AddShortcut,Desktop
+If,%StartMenu_CheckBox%,Equal,True,AddShortcut,StartMenu,%StartMenuFolder_TextBox%
+If,%StartMpin_CheckBox%,Equal,True,AddPin,StartMenu
+If,%TaskBpin_CheckBox%,Equal,True,AddPin,TaskBar
+
+[Add_AutoRun]
+RegHiveLoad,Tmp_Default,%RegDefault%
+RegWrite,HKLM,0x1,Tmp_Default\Software\Microsoft\Windows\CurrentVersion\RunOnce,DriveCloner,"#$q%PE_Programs%\%ProgramFolder%\%ProgramExe%#$q"
+RegHiveUnLoad,Tmp_Default
