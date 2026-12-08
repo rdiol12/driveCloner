@@ -183,6 +183,7 @@ namespace DriveCloner
             tabs.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             tabs.TabPages.Add(BuildHomeTab());
             tabs.TabPages.Add(BuildBackupTab());
+            tabs.TabPages.Add(BuildScheduleTab());
             tabs.TabPages.Add(BuildRestoreTab());
             tabs.TabPages.Add(BuildCloneTab());
             tabs.TabPages.Add(BuildVmTab());
@@ -193,6 +194,7 @@ namespace DriveCloner
             {
                 nav.SelectedIndex = tabs.SelectedIndex;
                 lblPage.Text = tabs.SelectedTab == null ? "" : tabs.SelectedTab.Text == "Home" ? "What do you want to do?" : tabs.SelectedTab.Text;
+                if (tabs.SelectedTab != null && tabs.SelectedTab.Text == ScheduleTitle) RefreshSchedules();
                 if (tabs.SelectedTab != null && tabs.SelectedTab.Text == "Image from a VM" && rbVmHyperV.Checked && !vmsLoaded && job == null)
                     LoadVms(false);
             };
@@ -262,6 +264,7 @@ namespace DriveCloner
             nav.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
             nav.Add("home", "Home", Icons.Blue);
             nav.Add("backup", "Back up a drive", Icons.Green);
+            nav.Add("clock", "Scheduled backups", Icons.Teal);
             nav.Add("restore", "Restore a backup", Icons.Orange);
             nav.Add("clone", "Copy drive to drive", Icons.Purple);
             nav.Add("vm", "Image from a VM", Icons.Teal);
@@ -7761,6 +7764,110 @@ namespace DriveCloner
         private void Info(string message)
         {
             MessageBox.Show(this, message, "DriveCloner", MessageBoxButtons.OK, MessageBoxIcon.Information);
+        }
+
+        // ---------------------------------------------------------------- scheduled backups (see Schedule.cs)
+
+        // Entry points for scheduled and command-line backups: exactly the same work as the "Back up a drive" page.
+        internal static void RunImageBackup(Job job, DiskInfo src, string path, bool verify, bool skipBad)
+        {
+            SaveImageWork(job, src, path, verify, skipBad);
+        }
+
+        internal static void RunWimBackup(Job job, VolumeItem volume, string path, string name, bool smallest)
+        {
+            CaptureWimWork(job, volume, path, name, smallest, false);
+        }
+
+        private const string ScheduleTitle = "Scheduled backups";
+        private readonly ScheduleView schedules = new ScheduleView();
+        private readonly Button btnScNew = new FluentButton(), btnScEdit = new FluentButton(), btnScRun = new FluentButton(), btnScDelete = new FluentButton();
+
+        private TabPage BuildScheduleTab()
+        {
+            TabPage page = new TabPage(ScheduleTitle);
+            page.UseVisualStyleBackColor = true;
+            page.Size = PageSize;
+
+            schedules.SetBounds(0, 0, PageSize.Width, PageSize.Height - 44);
+            schedules.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            schedules.SelectionChanged += delegate { UpdateScheduleButtons(); };
+            schedules.Activated += delegate { if (btnScEdit.Enabled) EditSchedule(schedules.Selected); };
+
+            bool pe = BackupPlans.SafeIsWinPe();
+            btnScNew.Text = "New schedule";
+            btnScNew.SetBounds(12, PageSize.Height - 38, 130, 30);
+            btnScNew.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            btnScNew.Enabled = !pe;
+            ((FluentButton)btnScNew).Primary = true;
+            btnScNew.Click += delegate { EditSchedule(null); };
+
+            btnScEdit.Text = "Edit...";
+            btnScEdit.SetBounds(150, PageSize.Height - 38, 90, 30);
+            btnScEdit.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            btnScEdit.Click += delegate { EditSchedule(schedules.Selected); };
+
+            btnScRun.Text = "Run now";
+            btnScRun.SetBounds(248, PageSize.Height - 38, 90, 30);
+            btnScRun.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            btnScRun.Click += delegate { RunScheduleNow(schedules.Selected); };
+
+            btnScDelete.Text = "Delete";
+            btnScDelete.SetBounds(346, PageSize.Height - 38, 90, 30);
+            btnScDelete.Anchor = AnchorStyles.Bottom | AnchorStyles.Left;
+            btnScDelete.Click += delegate { DeleteSchedule(schedules.Selected); };
+
+            page.Controls.AddRange(new Control[] { schedules, btnScNew, btnScEdit, btnScRun, btnScDelete });
+            UpdateScheduleButtons();
+            return page;
+        }
+
+        private void RefreshSchedules()
+        {
+            try { schedules.SetPlans(BackupPlans.LoadAll()); } catch (Exception) { schedules.SetPlans(null); }
+        }
+
+        private void UpdateScheduleButtons()
+        {
+            BackupPlan p = schedules.Selected;
+            bool pe = BackupPlans.SafeIsWinPe();
+            btnScEdit.Enabled = p != null && !p.Foreign && !pe;
+            btnScDelete.Enabled = p != null && !p.Foreign && !pe;
+            btnScRun.Enabled = p != null && job == null;
+        }
+
+        private void EditSchedule(BackupPlan p)
+        {
+            if (!TaskSched.Available) { Info("Windows Task Scheduler is not available here, so schedules can only be made in the PC's normal Windows."); return; }
+            using (ScheduleForm f = new ScheduleForm(p, allDisks))
+            {
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                AppendLog("Scheduled backup \"" + f.Result.Name + "\" saved: " + f.Result.WhenText.ToLowerInvariant() + ", " + f.Result.WhatText +
+                          " to " + f.Result.Folder + ". Next run: " + f.Result.NextRun(DateTime.Now).ToString("ddd d MMM HH:mm", CultureInfo.InvariantCulture) + ".");
+            }
+            RefreshSchedules();
+        }
+
+        private void DeleteSchedule(BackupPlan p)
+        {
+            if (p == null) return;
+            if (MessageBox.Show(this, "Delete the schedule \"" + p.Name + "\"?\r\n\nBackups it already made are kept.", "DriveCloner",
+                    MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+            TaskSched.Remove(p);
+            try { BackupPlans.Delete(p); }
+            catch (Exception ex) { Info("Could not delete the schedule file: " + ex.Message); }
+            RefreshSchedules();
+        }
+
+        private void RunScheduleNow(BackupPlan p)
+        {
+            if (p == null) return;
+            StartOp(delegate(Job j) { PlanRunner.Run(j, p); });
+            // Show the new "last run" (OK or failed) once the run ends.
+            System.Windows.Forms.Timer wait = new System.Windows.Forms.Timer();
+            wait.Interval = 1000;
+            wait.Tick += delegate { if (job != null) return; wait.Stop(); wait.Dispose(); RefreshSchedules(); };
+            wait.Start();
         }
     }
 

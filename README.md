@@ -231,6 +231,43 @@ Works the same in full Windows and in the rescue USB (plain Win32 file I/O, no e
 
 ---
 
+## Scheduled backups
+
+The **Scheduled backups** page backs up a drive automatically every day, week or month. Each schedule
+is registered with the built-in **Windows Task Scheduler** and runs as the system account, so nobody
+has to be signed in. It can wake the PC from sleep and catch up a run the PC was off for.
+
+- **What:** an exact copy of the whole drive (`.vhd`/`.img`, uses a shadow copy, so it works for the
+  running Windows) or one partition as `.wim`.
+- **Where:** a folder on another drive, or a network share (`\\server\share`, with a user and password
+  stored encrypted for this PC). The backup drive is found by its volume serial number, so it still
+  works when its drive letter changes. The source drive is found by its serial number.
+- **How many:** keeps the newest N backups (`<name> yyyy-MM-dd HHmm.vhd`) and deletes older ones, only
+  after the new backup has succeeded.
+- **Result:** the page shows the last run (OK / failed) and the next run; each run leaves a report in
+  `%ProgramData%\DriveCloner\reports`.
+
+Schedules live in `%ProgramData%\DriveCloner\Schedules` (Administrators and SYSTEM only), and the task
+runs a copy of the exe at `%ProgramData%\DriveCloner\DriveCloner.exe`, so moving or deleting the
+downloaded exe does not break it.
+
+**In the rescue USB** there is no Task Scheduler, so schedules cannot start by themselves. The page
+lists the schedules saved in the PC's Windows and **Run now** runs one. The command line works the
+same in both places, for example from a startup script:
+
+```cmd
+DriveCloner.exe /backup /disk:0 /to:E:\Backups /keep:3          exact copy of disk 0
+DriveCloner.exe /backup /disk:S5GXNF0R123456 /to:E:\Backups /wim:D   partition D: as .wim (disk by serial)
+DriveCloner.exe /schedule "Windows drive"                          run a saved schedule now
+DriveCloner.exe /schedules                                         list saved schedules
+```
+
+Exit codes: 0 OK, 1 failed, 2 bad command, 3 not administrator, 4 another scheduled backup is
+running, 5 cancelled. From the command line the report is also saved next to the backup. In a
+batch file use `start /wait "" DriveCloner.exe /backup ...` so the script waits and `%ERRORLEVEL%` is set.
+
+---
+
 ## Releases
 
 Every merge to `main` triggers a GitHub Actions workflow
@@ -259,6 +296,7 @@ Restore tab). DISM ships with both full Windows and WinPE, so this works the sam
 |------|---------|
 | `DriveCloner.cs` | Main application (UI, backup/restore/clone, WinPE builder, Wi-Fi, drivers). |
 | `ImagingHelpers.cs` | Disk imaging / capture / apply helpers. |
+| `Schedule.cs` | Scheduled backups (Task Scheduler), the `/backup` and `/schedule` command line. |
 | `Resume.cs` | Resume after failure: reconnect-and-continue file I/O and resume journals for image backups/restores. |
 | `ImageHiveReader.cs`, `HiveHashExtractor.cs`, `PasswordCracker.cs` | Offline registry-hive reading and local-account tools. |
 | `Build.cmd` | Builds `DriveCloner.exe` with the in-box .NET Framework compiler. |

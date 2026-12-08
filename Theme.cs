@@ -324,6 +324,10 @@ namespace DriveCloner
                         RR(3, 3, 18, 11); g.DrawLine(p, P(12, 14), P(12, 19)); g.DrawLine(p, P(7, 20), P(17, 20));
                         g.DrawLines(p, new PointF[] { P(9, 6.5f), P(9, 10), P(15, 10), P(15, 6.5f) });
                         break;
+                    case "clock":
+                        g.DrawEllipse(p, x + 3.5f * u, y + 3.5f * u, 17 * u, 17 * u);
+                        g.DrawLines(p, new PointF[] { P(12, 7.5f), P(12, 12), P(15.5f, 14) });
+                        break;
                     case "theme":
                         g.DrawEllipse(p, x + 4 * u, y + 4 * u, 16 * u, 16 * u); g.FillPie(b, x + 4 * u, y + 4 * u, 16 * u, 16 * u, 90, 180);
                         break;
