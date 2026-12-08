@@ -53,6 +53,7 @@ namespace DriveCloner
         private readonly CheckBox chkBkVault = new FluentCheck();   // exact copy into an encrypted restic vault (MainFormVault.cs)
         private readonly CheckBox chkBkSkipBad = new FluentCheck();
         private readonly CheckBox chkBkSmall = new FluentCheck();
+        private readonly CheckBox chkBkChanges = new FluentCheck();   // .wim: add a new version holding only what changed
         private readonly TextBox txtBkFile = new TextBox();
         private readonly Button btnBkBrowse = new FluentButton();
         private readonly Button btnBkNet = new FluentButton();
@@ -67,6 +68,9 @@ namespace DriveCloner
         private readonly ComboBox cbRsEdition = new FluentCombo();
         private readonly ComboBox cbRsDrive = new FluentCombo();
         private readonly CheckBox chkRsOption = new FluentCheck();
+        private readonly CheckBox chkRsSwap = new FluentCheck();       // restore to different hardware (driver swap)
+        private readonly LinkLabel lnkRsSwap = new LinkLabel();
+        private static SwapOptions restoreSwap;                         // snapshot for the running restore; null = off
         private readonly Button btnRsStart = new FluentButton();
         private string rsMode = "";
         // "Boot USB" tab
@@ -98,6 +102,7 @@ namespace DriveCloner
         private readonly Button btnRsOpen = new FluentButton();
         private string openedChild;
         private string openedMount;
+        private bool copyingOut;      // the "Restore files" copy runs while its backup is open
 
         // "Recovery & Accounts" tab controls
         private readonly ComboBox cbRecTargetDrive = new FluentCombo();
@@ -124,6 +129,7 @@ namespace DriveCloner
         private readonly Button btnRecShowOnLogin = new FluentButton();
         private readonly Button btnRecHideFromLogin = new FluentButton();
         private readonly Button btnRecDeleteUser = new FluentButton();
+        private readonly Button btnRecNewSid = new FluentButton();
         private readonly TextBox txtRecNewUser = new TextBox();
         private readonly CheckBox chkRecNewUserAdmin = new FluentCheck();
         private readonly Button btnRecCreateUser = new FluentButton();
@@ -1071,55 +1077,60 @@ namespace DriveCloner
         }
 
         // Universal Restore: add drivers to an offline (restored/cloned) Windows so it boots on other hardware.
+        // Tools > "Make Windows bootable on new hardware": the driver swap for a Windows that is already on a drive.
         private void InjectDriversIntoWindows()
         {
             if (job != null && !job.Finished) { Info("Another operation is still running."); return; }
-            string winFolder;
-            using (FolderBrowserDialog fb = new FolderBrowserDialog())
+            SwapOptions o;
+            string root;
+            using (HardwareSwapForm f = new HardwareSwapForm(HardwareSwap.ForRestore, true, null))
             {
-                fb.Description = "Select the WINDOWS folder of the restored/cloned install (e.g. E:\\Windows).";
-                if (fb.ShowDialog(this) != DialogResult.OK) return;
-                winFolder = fb.SelectedPath;
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                o = f.Options;
+                root = f.TargetRoot;
             }
-            if (!Directory.Exists(Path.Combine(winFolder, "System32")))
-            { Info("That folder does not look like a Windows folder (no System32 inside). Pick the install's \\Windows folder."); return; }
-            string imageRoot = Directory.GetParent(winFolder).FullName;
-            if (!imageRoot.EndsWith("\\")) imageRoot += "\\";
-
-            string driversDir;
-            DialogResult useThisPc = MessageBox.Show(this,
-                "Use THIS computer's own drivers?\r\n\r\n" +
-                "Yes - this PC's drivers (use when the restored Windows will run on hardware like this machine).\r\n" +
-                "No - pick a driver folder or vendor WinPE/driver pack instead.",
-                "Universal Restore - driver source", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
-            if (useThisPc == DialogResult.Cancel) return;
-            if (useThisPc == DialogResult.Yes)
-            {
-                driversDir = Path.Combine(Path.GetPathRoot(Environment.SystemDirectory), @"Windows\System32\DriverStore\FileRepository");
-            }
-            else
-            {
-                using (FolderBrowserDialog fb = new FolderBrowserDialog())
-                {
-                    fb.Description = "Select the folder of drivers (.inf files, any subfolders) to inject.";
-                    if (fb.ShowDialog(this) != DialogResult.OK) return;
-                    driversDir = fb.SelectedPath;
-                }
-            }
-            if (!Directory.Exists(driversDir) || Directory.GetFiles(driversDir, "*.inf", SearchOption.AllDirectories).Length == 0)
-            { Info("No .inf drivers were found in that folder."); return; }
-
             StartOp(delegate(Job j)
             {
-                j.Begin("Injecting drivers into the restored Windows", 0);
-                j.Log("Target: " + imageRoot + "   Drivers: " + driversDir);
-                StringBuilder o = new StringBuilder();
-                int rc = Proc.Run(Path.Combine(Environment.SystemDirectory, "dism.exe"),
-                                  "/Image:\"" + imageRoot + "\" /Add-Driver /Driver:\"" + driversDir + "\" /Recurse /ForceUnsigned", j, null, o);
-                if (rc != 0) throw new IOException("dism /Add-Driver failed (exit " + rc + "): " + Proc.Tail(o, 6));
-                j.Summary = "Drivers were injected into the Windows at " + imageRoot + ". It should now boot on that hardware " +
-                            "(for Intel VMD/RST machines, also set SATA/VMD mode in that PC's BIOS to match).";
+                j.ShowBytes = false;
+                j.Note("Target", root);
+                SwapReport r = HardwareSwap.Apply(j, root, o, null);
+                j.SummaryIsWarning = r.Problems.Count > 0;
+                j.Summary = "The Windows on " + root + " was prepared for this PC.\r\n\r\n" + r.Text() +
+                            "\r\n\r\nIf it still does not start: set the disk mode in this PC's firmware (BIOS) setup to AHCI, or add the " +
+                            "Intel RST/VMD driver for this model as a driver folder and run this again.";
             });
+        }
+
+        // Restore page "Choose drivers..." link: which drivers the driver swap adds after the restore.
+        private void ChooseRestoreDrivers()
+        {
+            using (HardwareSwapForm f = new HardwareSwapForm(HardwareSwap.ForRestore, false, RestorePath()))
+            {
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                bool on = HardwareSwap.ForRestore.Enabled;
+                SwapOptions o = f.Options;
+                HardwareSwap.ForRestore.ModelPack = o.ModelPack;
+                HardwareSwap.ForRestore.ThisPc = o.ThisPc;
+                HardwareSwap.ForRestore.StorageFix = o.StorageFix;
+                HardwareSwap.ForRestore.Folders = o.Folders;
+                HardwareSwap.ForRestore.Enabled = on;
+                chkRsSwap.Checked = true;
+            }
+        }
+
+        // After a whole-drive restore: the lettered partition on that disk that holds Windows, or null.
+        private static string RestoredWindowsRoot(DiskInfo dst)
+        {
+            for (int i = 0; i < 8; i++)
+            {
+                DiskInfo now = null;
+                try { now = Inventory.Find(dst.Number); } catch (Exception) { }
+                if (now != null && !now.IsOffline)
+                    foreach (PartInfo p in now.Parts)
+                        if (p.Letter != '\0' && File.Exists(p.Letter + ":\\Windows\\System32\\config\\SYSTEM")) return p.Letter + ":\\";
+                Thread.Sleep(1500);
+            }
+            return null;
         }
 
         private static char FirstFreeLetter(char[] exclude)
@@ -1497,6 +1508,10 @@ namespace DriveCloner
 
             btnRecDeleteUser.Text = "Delete Local User";
             btnRecDeleteUser.SetBounds(12, 258, 160, 27);
+
+            btnRecNewSid.Text = "New Machine SID...";
+            btnRecNewSid.SetBounds(180, 258, 210, 27);
+            btnRecNewSid.Click += delegate { StartNewSid(); };
             btnRecDeleteUser.Click += delegate { StartDeleteLocalUser(); };
 
             Label lNewUser = new Label();
@@ -1520,7 +1535,7 @@ namespace DriveCloner
                 l1, cbRecTargetDrive, btnRecRefreshDrives, btnRecAttachImage, btnRecAttachVm, btnRecDetachImage, btnRecReclaimZeros, lblRecUtilmanStatus,
                 btnRecEnableUtilman, btnRecRestoreUtilman, btnRecAuditSam, btnRecExtractHashes, btnRecExtractImage,
                 sep, l2, lUser, cbRecLocalUsers, btnRecLoadLocal, btnRecEnableLive, btnRecDisableLive,
-                btnRecMakeAdmin, btnRecRemoveAdmin, btnRecShowOnLogin, btnRecHideFromLogin, btnRecDeleteUser,
+                btnRecMakeAdmin, btnRecRemoveAdmin, btnRecShowOnLogin, btnRecHideFromLogin, btnRecDeleteUser, btnRecNewSid,
                 lPass, txtRecNewPass, btnRecResetPass, btnRecOfflineReset,
                 lNewUser, txtRecNewUser, chkRecNewUserAdmin, btnRecCreateUser, btnRecRenameUser
             });
@@ -1842,6 +1857,40 @@ namespace DriveCloner
                 if (string.Equals(recAttachedVhd, target, StringComparison.OrdinalIgnoreCase)) recAttachedVhd = null;
                 j.Summary = "Detached " + Path.GetFileName(target) + ". Changes are flushed to the disk file; the VM that owns it can start again.";
             }, delegate { RefreshRecoveryDrives(); });
+        }
+
+        // Gives the selected Windows (offline, or this PC) a new machine SID through Sysprep /generalize - see NewSid.cs.
+        private void StartNewSid()
+        {
+            if (job != null && !job.Finished) { Info("Another operation is still running."); return; }
+            string root = SelectedRecoveryRoot();
+            if (root == null) { Info("Select the Windows partition to give a new SID first (the drop-down at the top of this page)."); return; }
+            bool here = NewSid.IsRunningWindows(root);
+            string problem;
+            Cursor = Cursors.WaitCursor;
+            try { problem = NewSid.Problem(null, root); } finally { Cursor = Cursors.Default; }
+            if (problem != null) { Info(problem); return; }
+            NewSidOptions opts;
+            using (NewSidForm f = new NewSidForm(root, here))
+            {
+                if (f.ShowDialog(this) != DialogResult.OK) return;
+                opts = f.Options;
+            }
+            StartOp(delegate(Job j)
+            {
+                if (here)
+                {
+                    NewSid.RunNow(j, opts);
+                    j.Summary = "Sysprep is giving this PC a new SID; it restarts into a short Windows setup.";
+                }
+                else
+                {
+                    NewSid.Schedule(j, root, opts);
+                    j.Summary = "The Windows on " + root + " gets a new SID on its next start: it runs Sysprep, restarts, and goes through a short " +
+                                "Windows setup before the sign-in screen.\r\n\r\nIf it fails, Windows starts normally and leaves " +
+                                "DriveCloner-NewSid-FAILED.txt on its drive (log: Windows\\Temp\\DriveCloner-NewSid.log).";
+                }
+            });
         }
 
         private string SelectedRecoveryRoot()
@@ -2917,7 +2966,12 @@ namespace DriveCloner
             cbBkPart.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             chkBkSmall.Text = "Make the file as small as possible (slower)";
-            chkBkSmall.SetBounds(12, 146, 722, 22);
+            chkBkSmall.SetBounds(12, 146, 330, 22);
+
+            chkBkChanges.Text = "Only save what changed since last time (incremental)";
+            chkBkChanges.SetBounds(350, 146, 384, 22);
+            chkBkChanges.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            chkBkChanges.CheckedChanged += delegate { UpdateBackupMode(); };
 
             Label l2 = new Label();
             l2.Text = "Save to:";
@@ -2948,7 +3002,7 @@ namespace DriveCloner
             btnBkStart.Click += delegate { StartBackup(); };
 
             page.Controls.AddRange(new Control[] { l1, cbBkDrive, rbBkImg, rbBkWim, rbBkFiles, lblBkKind, chkBkVerify, chkBkSkipBad,
-                                                   lblBkPart, cbBkPart, chkBkSmall, l2, txtBkFile, btnBkNet, btnBkBrowse, hint, btnBkStart });
+                                                   lblBkPart, cbBkPart, chkBkSmall, chkBkChanges, l2, txtBkFile, btnBkNet, btnBkBrowse, hint, btnBkStart });
             UpdateBackupMode();
             return page;
         }
@@ -2998,28 +3052,37 @@ namespace DriveCloner
 
             chkRsOption.SetBounds(12, 176, 722, 22);
 
+            chkRsSwap.Text = "Going into a different PC: add this PC's drivers so Windows starts (driver swap)";
+            chkRsSwap.SetBounds(12, 200, 560, 22);
+            chkRsSwap.CheckedChanged += delegate { HardwareSwap.ForRestore.Enabled = chkRsSwap.Checked; };
+            lnkRsSwap.Text = "Choose drivers...";
+            lnkRsSwap.TextAlign = ContentAlignment.MiddleRight;
+            lnkRsSwap.SetBounds(580, 200, 154, 22);
+            lnkRsSwap.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            lnkRsSwap.LinkClicked += delegate { ChooseRestoreDrivers(); };
+
             Label hint = new Label();
             hint.Text = "Browse... starts in the IMAGES partition of your boot USB, or a Backups folder.";
-            hint.SetBounds(12, 208, 270, 44);
+            hint.SetBounds(12, 232, 270, 44);
             hint.ForeColor = Theme.Sub;
 
-            btnRsOpen.Text = "Open to copy files";
-            btnRsOpen.SetBounds(290, 216, 150, 30);
+            btnRsOpen.Text = "Restore files...";
+            btnRsOpen.SetBounds(290, 240, 150, 30);
             btnRsOpen.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnRsOpen.Click += delegate { if (openedChild != null || openedMount != null) CloseOpenedBackup(); else StartOpenBackup(); };
+            btnRsOpen.Click += delegate { if (openedChild != null || openedMount != null) ShowFileBrowser(); else StartOpenBackup(); };
 
             btnRsCheck.Text = "Check this backup";
-            btnRsCheck.SetBounds(446, 216, 132, 30);
+            btnRsCheck.SetBounds(446, 240, 132, 30);
             btnRsCheck.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnRsCheck.Click += delegate { StartCheckBackup(); };
 
             btnRsStart.Text = "Restore";
-            btnRsStart.SetBounds(584, 216, 150, 30);
+            btnRsStart.SetBounds(584, 240, 150, 30);
             btnRsStart.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnRsStart.Click += delegate { StartRestore(); };
 
             page.Controls.AddRange(new Control[] { l1, txtRsFile, btnRsNet, btnRsBrowse, lblRsKind, lblRsEdition, cbRsEdition, l2, cbRsDrive,
-                                                   chkRsOption, hint, btnRsOpen, btnRsCheck, btnRsStart });
+                                                   chkRsOption, chkRsSwap, lnkRsSwap, hint, btnRsOpen, btnRsCheck, btnRsStart });
             UpdateRestoreMode(false);
             return page;
         }
@@ -5158,6 +5221,13 @@ namespace DriveCloner
         private static void WriteDisk(Job job, IBlockIO input, long length, DiskInfo dst, bool verify, bool skipBad,
                                       string sourceName, string readAdvice)
         {
+            WriteDisk(job, input, length, dst, verify, skipBad, sourceName, readAdvice, null);
+        }
+
+        // point != null: an image restore that saves a resume journal as it goes, and may start part-way (point.StartAt).
+        private static void WriteDisk(Job job, IBlockIO input, long length, DiskInfo dst, bool verify, bool skipBad,
+                                      string sourceName, string readAdvice, ResumePoint point)
+        {
             job.ThrowIfCancelled();
             job.Begin("Erasing the destination's partition table", 0);
             job.Log("Erasing disk " + dst.Number + "...");
@@ -5171,11 +5241,23 @@ namespace DriveCloner
                         Util.Size(output.Length) + ", " + Util.Size(length) + " needed).");
 
                 ulong[] hashes = verify ? CopyEngine.NewHashTable(length) : null;
+                if (point != null)
+                {
+                    // Always keep the block checksums on a resumable restore, so a later run can still check everything.
+                    hashes = point.StartAt > 0 && point.Journal.Hashes != null ? point.Journal.Hashes : CopyEngine.NewHashTable(length);
+                }
                 job.Log("Copying " + Util.Size(length) + " from " + sourceName + " to disk " + dst.Number + "...");
                 job.Begin("Copying", length);
                 try
                 {
-                    CopyEngine.Copy(job, input, output, length, true, skipBad, hashes);
+                    if (point == null)
+                        CopyEngine.Copy(job, input, output, length, true, skipBad, hashes);
+                    else
+                    {
+                        ulong[] table = hashes;
+                        CopyEngine.CopyResumable(job, input, output, length, point.StartAt, true, skipBad, table, false,
+                            delegate(long done) { point.Checkpoint(job, done, table); });
+                    }
                 }
                 catch (DeviceGoneException) { throw; }
                 catch (IOException ex)
@@ -5299,33 +5381,64 @@ namespace DriveCloner
 
         private static void SaveImageWork(Job job, DiskInfo src, string path, bool verify, bool skipBad)
         {
+            SaveImageWork(job, src, path, verify, skipBad, null);
+        }
+
+        // resume != null continues an unfinished backup of the same drive into the same file (see Resume.cs).
+        private static void SaveImageWork(Job job, DiskInfo src, string path, bool verify, bool skipBad, ResumeJournal resume)
+        {
             job.Begin("Checking the drive", 0);
             CheckUnchanged(src, "source");
             long length = PreflightSource(src, skipBad);
             job.Log("Drive responds. Size: " + Util.Size(length) + ".");
+            if (resume != null && (resume.Length != length || resume.DiskKey != ResumeJournal.KeyFor(src) || !File.Exists(path)))
+            {
+                job.Log("The unfinished backup does not match this drive any more - starting over.");
+                resume = null;
+            }
 
             List<SafeFileHandle> locks = new List<SafeFileHandle>();
             SnapshotSet snaps = null;
             string frozenAt = null;
             bool vhd = Vhd.IsVhdName(path);
             bool complete = false;
+            ResumePoint point = new ResumePoint();
+            point.File = ResumeJournal.BackupPath(path);
+            if (resume == null) ResumeJournal.Delete(point.File);
             BackupCheck.Delete(path);
             try
             {
                 snaps = FreezeSource(job, src, locks);
                 if (snaps != null) frozenAt = snaps.TakenAt.ToString("HH:mm", CultureInfo.InvariantCulture);
+                if (snaps != null && resume != null)
+                {
+                    // A snapshot shows the drive as it is NOW; the part saved earlier shows it as it was then - mixing them
+                    // would give a backup that is neither. Only a drive that is not running Windows can be continued.
+                    job.Log("This drive is in use, so the backup is taken from a fresh snapshot - it starts over.");
+                    resume = null;
+                }
+                point.Journal = new ResumeJournal();
+                point.Journal.Kind = "backup";
+                point.Journal.DiskKey = ResumeJournal.KeyFor(src);
+                point.Journal.Length = length;
+                point.Journal.Live = snaps != null;
+                point.StartAt = resume != null ? resume.Done : 0;
 
                 using (DeviceIO raw = new DeviceIO(src.Number, false))
-                using (FileIO output = new FileIO(path, true))
+                using (ResilientFile output = new ResilientFile(job, path, true, resume == null))
                 {
                     IBlockIO input = snaps != null ? snaps.Wrap(raw) : raw;
                     output.TrySetSparse();
-                    ulong[] hashes = CopyEngine.NewHashTable(length);
-                    job.Log("Saving disk " + src.Number + " to " + path + "...");
+                    ulong[] hashes = resume != null ? resume.Hashes : CopyEngine.NewHashTable(length);
+                    if (resume != null)
+                        job.Log("Continuing the unfinished backup of disk " + src.Number + " in " + path + " from " + resume.Progress() + "...");
+                    else
+                        job.Log("Saving disk " + src.Number + " to " + path + "...");
                     job.Begin("Saving the backup", length);
                     try
                     {
-                        CopyEngine.Copy(job, input, output, length, false, skipBad, hashes, true);
+                        CopyEngine.CopyResumable(job, input, output, length, point.StartAt, false, skipBad, hashes, true,
+                            delegate(long done) { if (!point.Journal.Live) point.Checkpoint(job, done, hashes); });
                         output.SetLength(length);
                         if (vhd)
                         {
@@ -5366,6 +5479,7 @@ namespace DriveCloner
                     }
                 }
                 complete = true;
+                point.Finish();
             }
             finally
             {
@@ -5373,7 +5487,17 @@ namespace DriveCloner
                 VolumeLock.Release(locks);
                 if (!complete)
                 {
-                    try { File.Delete(path); } catch (Exception) { }
+                    ResumeJournal kept = ResumeJournal.TryLoad(point.File);
+                    if (kept != null && kept.Done > 0 && !kept.Live && File.Exists(path))
+                    {
+                        job.Log("The unfinished backup was KEPT (" + kept.Progress() + "). Start the same backup again - same drive, " +
+                                "same file - to continue from there instead of from zero. It cannot be restored until it is finished.");
+                    }
+                    else
+                    {
+                        try { File.Delete(path); } catch (Exception) { }
+                        ResumeJournal.Delete(point.File);
+                    }
                     BackupCheck.Delete(path);
                 }
             }
@@ -5396,9 +5520,25 @@ namespace DriveCloner
 
         private static void RestoreImageWork(Job job, string path, DiskInfo dst, bool verify)
         {
+            RestoreImageWork(job, path, dst, verify, null, null);
+        }
+
+        // resume/resumeFile: continue a restore of this image onto this drive that stopped part-way (see Resume.cs).
+        private static void RestoreImageWork(Job job, string path, DiskInfo dst, bool verify, ResumeJournal resume, string resumeFile)
+        {
             job.Begin("Checking the image and the drive", 0);
             CheckUnchanged(dst, "destination");
-            using (FileIO input = new FileIO(path, false))
+            ResumePoint point = new ResumePoint();
+            point.File = resumeFile ?? ResumeJournal.RestorePath(path);
+            point.Fallback = ResumeJournal.RestoreFallbackPath(path);
+            point.Journal = new ResumeJournal();
+            point.Journal.Kind = "restore";
+            point.Journal.DiskKey = ResumeJournal.KeyFor(dst);
+            try { point.Journal.ImageStamp = ResumeJournal.StampFor(path); } catch (Exception) { }
+            bool restored = false;
+            try
+            {
+            using (ResilientFile input = new ResilientFile(job, path, false, false))
             {
                 long length = BackupDataLength(path);
                 if (length < 0)
@@ -5409,7 +5549,29 @@ namespace DriveCloner
                     throw new IOException("This image does not fit the " + dst.SectorSize + "-byte sectors of the destination drive. Nothing was erased.");
                 PreflightDest(dst, length);
                 job.Log("Image: " + Util.Size(length) + ". The destination can be opened for writing and is big enough.");
-                Guarded(job, delegate { WriteDisk(job, input, length, dst, verify, false, "the image", null); });
+                point.Journal.Length = length;
+                if (resume != null && resume.Length == length)
+                {
+                    // The drive is erased again first (that only touches its partition tables), so the tail is re-copied too.
+                    long tailGuard = Math.Max((long)CopyEngine.Chunk, length - 8L * 1024 * 1024);
+                    point.StartAt = Math.Min(resume.Done, tailGuard);
+                    point.Journal.Hashes = resume.Hashes;
+                    job.Log("Continuing the unfinished restore from " + resume.Progress() + ".");
+                }
+                Guarded(job, delegate { WriteDisk(job, input, length, dst, verify, false, "the image", null, point); });
+                restored = true;
+                point.Finish();
+            }
+            }
+            finally
+            {
+                if (!restored)
+                {
+                    ResumeJournal kept = ResumeJournal.TryLoad(point.File);
+                    if (kept != null && kept.Done > 0)
+                        job.Log("Restore progress was saved (" + kept.Progress() + "). Restore the same image onto the same drive again to " +
+                                "continue from there instead of from zero.");
+                }
             }
 
             StringBuilder sum = new StringBuilder("The image was restored onto disk " + dst.Number + ".");
@@ -5419,6 +5581,23 @@ namespace DriveCloner
                 "both have the same disk ID - unplug one of them.");
             string grown = GrowLastPartition(job, dst, BackupDataLength(path));
             if (grown != null) sum.Append("\r\n\r\n").Append(grown);
+            SwapOptions swap = restoreSwap;
+            if (swap != null)
+            {
+                string winRoot = RestoredWindowsRoot(dst);
+                if (winRoot == null)
+                {
+                    sum.Append("\r\n\r\nDriver swap NOT done: Windows on disk " + dst.Number + " did not get a drive letter (or the disk stayed " +
+                               "offline). Use Tools > \"Make Windows bootable on new hardware...\" once it shows up.");
+                    job.SummaryIsWarning = true;
+                }
+                else
+                {
+                    SwapReport r = HardwareSwap.Apply(job, winRoot, swap, path);
+                    sum.Append("\r\n\r\n").Append(r.Text());
+                    if (r.Problems.Count > 0) job.SummaryIsWarning = true;
+                }
+            }
             job.Summary = sum.ToString();
         }
 
@@ -5483,6 +5662,9 @@ namespace DriveCloner
         private const string FilesExplained = "Copies every file that can still be read into a folder; files on damaged spots are skipped " +
             "and listed. Best for a failing drive. Run it again to continue - files already copied are skipped. Not bootable.";
 
+        private const string WimIncrementalExplained = "Incremental: the first run saves everything; every later run adds a new " +
+            "dated version to the SAME .wim that only takes space for files that changed. Any version can be restored.";
+
         private void UpdateBackupMode()
         {
             bool img = rbBkImg.Checked, wim = rbBkWim.Checked, files = rbBkFiles.Checked;
@@ -5494,6 +5676,9 @@ namespace DriveCloner
             lblBkPart.Visible = wim || files;
             cbBkPart.Visible = wim || files;
             chkBkSmall.Visible = wim;
+            chkBkChanges.Visible = wim;
+            chkBkSmall.Enabled = !(wim && chkBkChanges.Checked);   // a new version keeps the file's existing compression
+            if (wim && chkBkChanges.Checked) lblBkKind.Text = WimIncrementalExplained;
             cbBkPart.Items.Clear();
             FillBackupParts();
             SuggestBackupPath();
@@ -5609,6 +5794,8 @@ namespace DriveCloner
             string folder = SuggestedFolder(source);
             if (folder == null) return "";
             string stem = SafeName(source.Name) + "-" + DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            if (ext == ".wim" && chkBkChanges.Checked)
+                return Path.Combine(folder, SafeName(source.Name) + "-incremental.wim");   // same name every time: versions pile up in it
             string path = Path.Combine(folder, stem + ext);
             if (ext.Length == 0) return path;
             for (int i = 2; File.Exists(path) && i < 100; i++)
@@ -5871,7 +6058,11 @@ namespace DriveCloner
                 catch (Exception) { }
             }
             bool append = false;
-            if (File.Exists(path))
+            if (File.Exists(path) && chkBkChanges.Checked)
+            {
+                append = true;   // incremental: add a new version, no question
+            }
+            else if (File.Exists(path))
             {
                 DialogResult ex = MessageBox.Show(this,
                     Path.GetFileName(path) + " already exists.\r\n\r\n" +
@@ -5885,7 +6076,7 @@ namespace DriveCloner
 
             string name = (volume.HasWindows ? "Windows" : (volume.Label.Length > 0 ? volume.Label : "Drive " + volume.Letter)) +
                           " from " + (disk.Name.Length > 0 ? disk.Name : "disk " + disk.Number) +
-                          ", " + DateTime.Now.ToString(append ? "yyyy-MM-dd HH.mm" : "yyyy-MM-dd", CultureInfo.InvariantCulture);
+                          ", " + DateTime.Now.ToString(append || chkBkChanges.Checked ? "yyyy-MM-dd HH.mm" : "yyyy-MM-dd", CultureInfo.InvariantCulture);
             bool smallest = chkBkSmall.Checked;
             bool appendF = append;
             StartOp(delegate(Job j)
@@ -6190,6 +6381,7 @@ namespace DriveCloner
                 delegate
                 {
                     if (!ConfirmSysprepBeforeRestore(restoreSysprep, Path.GetFileName(path))) return;
+                    restoreSwap = chkRsSwap.Checked ? HardwareSwap.ForRestore.Copy() : null;
                     if (isWim) StartApplyWim(path, disk, legacy);
                     else StartRestoreImage(disk, path, legacy);
                 });
@@ -6490,18 +6682,22 @@ namespace DriveCloner
                 return;
             }
 
-            if (!Vhd.IsVhdName(path))
+            string ext = Path.GetExtension(path).ToLowerInvariant();
+            if (ext != ".vhd" && ext != ".vhdx")
             {
-                Info("Only .vhd and .wim backups can be opened here. To get files out of an .img, open it with 7-Zip " +
-                     "(\"Open archive\"), or restore it onto a spare drive.");
+                // a raw .img cannot be attached by Windows; 7-Zip (free) can browse and extract from it
+                string fm = FileRestore.SevenZipFm();
+                if (fm != null)
+                {
+                    try { Process.Start(fm, "\"" + path + "\""); AppendLog("Opened " + Path.GetFileName(path) + " in 7-Zip to copy files out."); return; }
+                    catch (Exception ex) { Info("7-Zip could not be started: " + ex.Message); return; }
+                }
+                Info("Windows cannot open a raw .img backup by itself. Put 7-Zip (free, 7zFM.exe) in a \"7-Zip\" folder next to " +
+                     "DriveCloner.exe or in \\Tools\\7-Zip on the USB, and this button opens the image in it. Or restore it onto a spare drive.");
                 return;
             }
-            if (Vhd.DataLength(path) < 0)
-            {
-                Info("This .vhd is not a fixed-size virtual disk (such as the ones DriveCloner makes), or it is open in another program.");
-                return;
-            }
-            string child = Path.Combine(OpenedFolder, "open-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ".vhd");
+            // .vhd (DriveCloner's own fixed ones, and dynamic ones) and Hyper-V .vhdx: opened through a child disk of the same kind
+            string child = Path.Combine(OpenedFolder, "open-" + Guid.NewGuid().ToString("N").Substring(0, 8) + ext);
             StartOp(delegate(Job j) { OpenVhdWork(j, path, child); });
         }
 
@@ -6566,6 +6762,68 @@ namespace DriveCloner
             }
         }
 
+        // "Restore files": the in-app browser over the opened backup (the rescue USB has no Explorer). Ticked files are
+        // copied out by a normal job; the browser comes back afterwards until the user closes the backup.
+        private void ShowFileBrowser()
+        {
+            if (openedChild == null && openedMount == null) return;
+            List<KeyValuePair<string, string>> roots = OpenedRoots();
+            if (roots.Count == 0)
+            {
+                Info("The opened backup has no partition with a drive letter (hidden, BitLocker-encrypted, or a file system Windows " +
+                     "cannot read). It will be closed.");
+                CloseOpenedBackup();
+                return;
+            }
+            string name = Path.GetFileName(RestorePath());
+            List<string> items;
+            string dest;
+            bool skip;
+            using (FileRestoreForm f = new FileRestoreForm(name, roots))
+            {
+                DialogResult r = f.ShowDialog(this);
+                if (r != DialogResult.OK)
+                {
+                    if (f.KeepOpen) AppendLog("The backup stays open for Explorer - press \"Browse opened backup\" to close it.");
+                    else CloseOpenedBackup();
+                    return;
+                }
+                items = new List<string>(f.Picked);
+                dest = f.Destination;
+                skip = f.SkipExisting;
+            }
+            copyingOut = true;
+            try { StartOp(delegate(Job j) { FileRestore.CopyOut(j, items, dest, skip); }, delegate { BeginInvoke(new Action(ShowFileBrowser)); }); }
+            finally { copyingOut = false; }
+        }
+
+        private List<KeyValuePair<string, string>> OpenedRoots()
+        {
+            List<KeyValuePair<string, string>> roots = new List<KeyValuePair<string, string>>();
+            if (openedMount != null)
+            {
+                roots.Add(new KeyValuePair<string, string>(openedMount, Path.GetFileName(RestorePath())));
+                return roots;
+            }
+            try
+            {
+                foreach (DiskInfo d in Inventory.List())
+                {
+                    if (!string.Equals(d.Location, openedChild, StringComparison.OrdinalIgnoreCase)) continue;
+                    foreach (PartInfo p in d.Parts)
+                    {
+                        if (p.Letter == '\0') continue;
+                        string root = p.Letter + ":\\", label = "";
+                        try { label = new DriveInfo(root).VolumeLabel; } catch (Exception) { }
+                        roots.Add(new KeyValuePair<string, string>(root, p.Letter + ":  " + (label.Length > 0 ? label : "Partition " + p.Number) +
+                                                                         (HasWindowsFolder(p.Letter) ? " (Windows)" : "")));
+                    }
+                }
+            }
+            catch (Exception) { }
+            return roots;
+        }
+
         private void CloseOpenedBackup()
         {
             if (openedChild == null && openedMount == null) return;
@@ -6583,7 +6841,7 @@ namespace DriveCloner
                     Wim.Unmount(openedMount);
                     openedMount = null;
                 }
-                btnRsOpen.Text = "Open to copy files";
+                btnRsOpen.Text = "Restore files...";
                 AppendLog("The opened backup was closed.");
                 RefreshDisks(true);
             }
@@ -6682,6 +6940,9 @@ namespace DriveCloner
             string firmware = legacy ? "BIOS" : "UEFI";
             bool hasWindows = false;
             List<string> provisionProblems = new List<string>();
+            SwapOptions swap = restoreSwap;
+            SwapReport swapReport = null;
+            if (swap != null && Provisioning.Current.Enabled && Provisioning.Current.DriverPack) swap.ModelPack = false;   // already added
             job.Note("Source", wimPath + "  [image " + edition.Index + ": " + edition.Name + "]");
             job.Note("Target", "Disk " + dst.Number + " - " + dst.Name + " - SN " + dst.Serial + " - " + Util.Size(dst.Size));
             job.Note("Verify", "quick check (size vs. stored checksum + readable header); full checksum verify only if DISM fails - use \"Check this backup\" for a full check");
@@ -6716,6 +6977,7 @@ namespace DriveCloner
                     job.Log("Boot files written (" + firmware + ").");
                     // answer file, first-boot tasks, provisioning package and the model's driver pack (only when switched on)
                     provisionProblems = Provisioning.Apply(job, win + ":\\", Provisioning.Current, wimPath);
+                    if (swap != null) swapReport = HardwareSwap.Apply(job, win + ":\\", swap, wimPath);
                 }
                 try { DiskPart.RemoveLetter(sys); } catch (Exception) { }
             });
@@ -6741,6 +7003,11 @@ namespace DriveCloner
                     foreach (string p in provisionProblems) sum.Append("\r\n  - ").Append(p);
                     job.SummaryIsWarning = true;
                 }
+            }
+            if (swapReport != null)
+            {
+                sum.Append("\r\n\r\n").Append(swapReport.Text());
+                if (swapReport.Problems.Count > 0) job.SummaryIsWarning = true;
             }
             job.Summary = sum.ToString();
         }
@@ -6784,7 +7051,19 @@ namespace DriveCloner
             bool kit = RestoreKit.Write(folder);
             StringBuilder sum = new StringBuilder(volume.Root + (append ? " was added as a new image to\r\n" : " was saved to\r\n") + wimPath +
                                                   "  (" + Util.Size(new FileInfo(wimPath).Length) + ")");
-            if (append) sum.Append("\r\n\r\nWhen restoring, pick the image by its name/date in the \"Edition\" list.");
+            if (append)
+            {
+                sum.Append("\r\n\r\nWhen restoring, pick the version by its name/date in the \"Edition\" list.");
+                try
+                {
+                    List<WimEdition> versions = Wim.Editions(wimPath);
+                    sum.Append("\r\n\r\nThe file now holds " + versions.Count + " version" + (versions.Count == 1 ? "" : "s") + ":");
+                    int from = Math.Max(0, versions.Count - 5);
+                    if (from > 0) sum.Append("\r\n   ... (" + from + " older)");
+                    for (int i = from; i < versions.Count; i++) sum.Append("\r\n   " + versions[i].Index + ". " + versions[i].Name);
+                }
+                catch (Exception) { }
+            }
             sum.Append("\r\n\r\nTo put it onto a drive: the \"Restore a backup\" tab here.");
             if (kit)
                 sum.Append("\r\n\r\nTo restore it from the boot menu on any PC: start that PC from your boot USB, open a command window " +
@@ -7009,16 +7288,36 @@ namespace DriveCloner
                 }
                 catch (Exception) { }
             }
+            ResumeJournal resume = null;
             if (File.Exists(path))
             {
-                if (MessageBox.Show(this, Path.GetFileName(path) + " already exists and will be replaced.", "DriveCloner",
+                ResumeJournal j0 = ResumeJournal.TryLoad(ResumeJournal.BackupPath(path));
+                if (j0 != null && j0.Kind == "backup" && j0.Done > 0 && !j0.Live && j0.DiskKey == ResumeJournal.KeyFor(src))
+                {
+                    DialogResult a = MessageBox.Show(this, Path.GetFileName(path) + " is an UNFINISHED backup of this drive, stopped at " +
+                        j0.Progress() + ".\r\n\r\n" +
+                        "Yes - CONTINUE from there (only the rest is read and saved).\r\n" +
+                        "No - start over and replace it.\r\n\r\n" +
+                        "Continue only if this drive was not used (started, written to) since then.",
+                        "DriveCloner - continue the backup?", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                    if (a == DialogResult.Cancel) return;
+                    if (a == DialogResult.Yes) resume = j0;
+                }
+                else if (MessageBox.Show(this, Path.GetFileName(path) + " already exists and will be replaced.", "DriveCloner",
                     MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             }
-            StartOp(delegate(Job j) { SaveImageWork(j, src, path, verify, skipBad); });
+            StartOp(delegate(Job j) { SaveImageWork(j, src, path, verify, skipBad, resume); });
         }
 
         private void StartRestoreImage(DiskInfo dst, string path, bool verify)
         {
+            ResumeJournal unfinished = ResumeJournal.TryLoad(ResumeJournal.BackupPath(path));
+            if (unfinished != null && unfinished.Kind == "backup")
+            {
+                Info("This backup was never finished (it stopped at " + unfinished.Progress() + "), so it cannot be restored.\r\n\r\n" +
+                     "Run the same backup again on the \"Back up a drive\" tab to finish it first.");
+                return;
+            }
             long length = BackupDataLength(path);
             if (Vhd.IsVhdName(path) && length < 0)
             {
@@ -7053,12 +7352,25 @@ namespace DriveCloner
                 "IMAGE:  " + path + "  (" + Util.Size(length) + ")\r\n\r\n" +
                 "TO:        " + dst + "\r\n\r\n" +
                 "Everything on the TO drive will be permanently erased and replaced by the contents of the image.";
+            string resumeFile;
+            ResumeJournal resume = ResumePoint.FindRestore(path, dst, out resumeFile);
+            if (resume != null)
+            {
+                DialogResult a = MessageBox.Show(this, "A restore of this image onto this drive stopped at " + resume.Progress() + ".\r\n\r\n" +
+                    "Yes - CONTINUE from there.\r\n" +
+                    "No - start the restore over from the beginning.",
+                    "DriveCloner - continue the restore?", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (a == DialogResult.Cancel) return;
+                if (a == DialogResult.No) { ResumeJournal.Delete(resumeFile); resume = null; resumeFile = null; }
+                else details += "\r\n\r\nThe unfinished restore continues from " + resume.Progress() + ".";
+            }
             if (!DiskGate.Confirm(this, dst, "Disk " + dst.Number + " will be completely erased.", details, path)) return;
             StartOp(delegate(Job j)
             {
                 j.Note("Source", path);
                 j.Note("Target", "Disk " + dst.Number + " - " + dst.Name + " - SN " + dst.Serial + " - " + Util.Size(dst.Size));
-                RestoreImageWork(j, path, dst, verify);
+                if (resume != null) j.Note("Resumed", resume.Progress());
+                RestoreImageWork(j, path, dst, verify, resume, resumeFile);
             });
         }
 
@@ -7145,7 +7457,7 @@ namespace DriveCloner
         private void StartOp(Action<Job> work, Action onSuccessUi)
         {
             if (job != null) return;
-            if (openedChild != null || openedMount != null)
+            if (!copyingOut && (openedChild != null || openedMount != null))
             {
                 Info("A backup is currently open to copy files out. Press \"Close opened backup\" first.");
                 return;
@@ -7266,17 +7578,19 @@ namespace DriveCloner
                     {
                         if (current.OpenedIsWim) openedMount = current.Opened;
                         else openedChild = current.Opened;
-                        btnRsOpen.Text = "Close opened backup";
+                        btnRsOpen.Text = "Browse opened backup";
                     }
                     if (chkShutdown.Checked)
                     {
                         ShutDown();
                         return;
                     }
-                    if (current.Summary != null)
+                    bool browse = current.Opened != null && current.OpenPath != null;   // an opened backup: the file browser takes over
+                    if (current.Summary != null && !browse)
                         MessageBox.Show(this, current.Summary, "DriveCloner", MessageBoxButtons.OK,
                             current.SummaryIsWarning ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
-                    if (current.OpenPath != null)
+                    if (browse) BeginInvoke(new Action(ShowFileBrowser));
+                    else if (current.OpenPath != null)
                     {
                         try { Process.Start("explorer.exe", "\"" + current.OpenPath + "\""); } catch (Exception) { }
                     }
