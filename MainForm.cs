@@ -3173,6 +3173,12 @@ namespace DriveCloner
             btnRemote.SetBounds(12, 280, 180, 28);
             btnRemote.Click += delegate { using (RemoteAccessForm f = new RemoteAccessForm()) f.ShowDialog(this); };
 
+            // RAM test: MemTest86+ onto the boot USB, Windows Memory Diagnostic on this PC.
+            Button btnRam = new FluentButton();
+            btnRam.Text = "RAM test...";
+            btnRam.SetBounds(200, 280, 140, 28);
+            btnRam.Click += delegate { OpenRamTest(); };
+
             // No-USB rescue: start the rescue environment from THIS PC's own boot menu.
             Button btnBootMenuAdd = new FluentButton();
             btnBootMenuAdd.Text = "Add DriveCloner to this PC's boot menu";
@@ -3186,7 +3192,7 @@ namespace DriveCloner
 
             page.Controls.AddRange(new Control[] { intro, l1, cbVt, chkSecureBoot, chkGpt, chkImagesPart, nudIsoGb,
                                                    btnVtInstall, btnVtAdd, btnVtRescue, btnBootMenuAdd, btnBootMenuRemove, lnkZip, btnVtRefresh,
-                                                   btnVtBuildPe, btnVtLoadDrivers, btnVtDrivers, btnWifi, btnRemote });
+                                                   btnVtBuildPe, btnVtLoadDrivers, btnVtDrivers, btnWifi, btnRemote, btnRam });
             return page;
         }
 
@@ -7170,6 +7176,27 @@ namespace DriveCloner
             }
             sum.Append("\r\n\r\nPress \"3. Add backup / restore tool (Rescuezilla)\" next so the boot menu can also back up, restore and clone drives on any PC.");
             job.Summary = sum.ToString();
+        }
+
+        private void OpenRamTest()
+        {
+            string root = VentoyRoot(), to;
+            using (RamTestForm f = new RamTestForm(root)) { f.ShowDialog(this); to = f.DownloadTo; }
+            if (to == null) return;
+            if (job != null && !job.Finished) { Info("Another operation is still running."); return; }
+            string existing = MemTest.FindExisting(to);
+            StartOp(delegate(Job j)
+            {
+                string path = MemTest.Download(j, to);
+                if (existing != null && !string.Equals(existing, path, StringComparison.OrdinalIgnoreCase))
+                {
+                    try { File.Delete(existing); } catch (Exception) { }
+                }
+                j.Summary = Path.GetFileName(path) + " is now on " + to + ".\r\n\r\n" +
+                    "Boot the PC from this USB drive and pick memtest86plus from the menu. Let it finish at least one full pass; " +
+                    "any red error line means the RAM (or its settings, such as XMP/EXPO) is faulty. " +
+                    "If it does not start with Secure Boot on, turn Secure Boot off for the test.";
+            });
         }
 
         private void StartAddRescue()

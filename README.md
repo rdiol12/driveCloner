@@ -211,6 +211,10 @@ drive. *Tools → Save this PC's drivers as a driver pack* fills it from a runni
 
 ---
 
+## RAM test
+
+Boot USB > **RAM test...** puts [MemTest86+](https://memtest.org/) (free, GPL v2) on the Ventoy boot USB as an ISO, after checking it against memtest.org's SHA-256 list. Boot any PC from the USB and pick it from the menu. It works in UEFI and Legacy mode, though you may need to turn Secure Boot off for the test. On a normal Windows the same window starts Windows Memory Diagnostic (`mdsched`) and shows its last result.
+
 ## Backups
 
 ### Resume after a failure
@@ -303,4 +307,5 @@ Restore tab). DISM ships with both full Windows and WinPE, so this works the sam
 | `build-winpe.cmd` | Builds the WinPE rescue ISO from the command line. |
 | `pe-builder/Win10XPE/` | DriveCloner plugin + installer for a Win10XPE (real Explorer) rescue USB. |
 | `app.manifest`, `app.ico` | Application manifest and icon. |
+| `MemTest.cs` | RAM test: MemTest86+ on the boot USB, Windows Memory Diagnostic. |
 | `Vault.cs`, `MainFormVault.cs` | Encrypted vault backups/restores through restic. |
