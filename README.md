@@ -140,6 +140,42 @@ Notes: the screen password uses only its first 8 characters (a VNC limit), and t
 stored on the USB stick, so use one just for this. Optional: put SSH public keys in
 `remote-tools\authorized_keys` to log in with a key. Use it on a network you trust: VNC itself is not
 encrypted (SSH is). Not added to ARM64 images built without x64 emulation.
+## Restoring to a different PC (driver swap)
+
+A Windows restored or cloned from another PC often stops with **INACCESSIBLE_BOOT_DEVICE** on new
+hardware. Tick **"Going into a different PC"** on the *Restore a backup* page (works for `.wim`,
+`.vhd` and `.img` restores), or use **Tools → Make Windows bootable on new hardware** for a Windows
+that is already on a drive. It uses Windows' own tools, in the rescue USB and in normal Windows:
+
+- **DISM `/Add-Driver`** adds, offline: the model's pack from `DriverPacks\<Manufacturer>\<Model>`,
+  a shared `DriverPacks\Common` pack (good place for Intel RST/VMD), the third-party drivers the
+  running system loaded for this PC, and any folders you pick.
+- **reg.exe** sets Windows' own disk controller drivers (AHCI, NVMe, Intel RST/VMD, RAID, IDE,
+  Hyper-V) to start at boot and removes their `StartOverride` — Microsoft's fix for switching a PC
+  between IDE/RAID/AHCI. Only drivers whose `.sys` is present are touched.
+
+`DriverPacks` is looked for next to `DriveCloner.exe`, next to the image, and in the root of every
+drive. *Tools → Save this PC's drivers as a driver pack* fills it from a running PC.
+
+---
+
+## Backups
+
+### Resume after a failure
+
+Exact-copy backups (`.vhd` / `.img`) and their restores survive a dropped connection:
+
+- **Same run:** if the USB drive or network share holding the image drops out, the job pauses and waits (up to
+  30 minutes) for it to come back. Plug it back in or reconnect the network and it carries on from the last point
+  that was safely flushed (at most ~30 s of work is redone).
+- **Later run:** every ~30 s the copy saves a small resume file next to the image (`<image>.resume`, or
+  `<image>.restore-resume` for a restore). Start the same backup (same drive, same file) or the same restore (same
+  image, same drive) again and DriveCloner offers to continue from there. An unfinished backup is refused by Restore.
+- A backup taken from a running Windows (through a snapshot) always starts over, because a new snapshot would not
+  match the part saved earlier. "Just the files" backups already skip files copied before. `.wim` backups are made
+  by DISM, which cannot continue a half-written file; a failed *add to existing .wim* leaves the earlier images intact.
+
+Works the same in full Windows and in the rescue USB (plain Win32 file I/O, no extra tools).
 
 ---
 
@@ -155,12 +191,23 @@ Grab the latest build from the repo's **Releases** page.
 
 ---
 
+## Incremental backups
+
+On the **Back up a drive** tab, choose *Windows only (.wim)* and tick **Only save what changed since last time**.
+The file gets a fixed name (`<drive>-incremental.wim`) so every run finds it: the first run saves everything, each
+later run adds a new dated version with DISM `/Append-Image`. WIM stores each file's data once, so a new version only
+takes space for files that changed, and every version stays restorable (pick it by date in the *Edition* list on the
+Restore tab). DISM ships with both full Windows and WinPE, so this works the same on the rescue USB.
+
+---
+
 ## Repository layout
 
 | File | Purpose |
 |------|---------|
 | `DriveCloner.cs` | Main application (UI, backup/restore/clone, WinPE builder, Wi-Fi, drivers). |
 | `ImagingHelpers.cs` | Disk imaging / capture / apply helpers. |
+| `Resume.cs` | Resume after failure: reconnect-and-continue file I/O and resume journals for image backups/restores. |
 | `ImageHiveReader.cs`, `HiveHashExtractor.cs`, `PasswordCracker.cs` | Offline registry-hive reading and local-account tools. |
 | `Build.cmd` | Builds `DriveCloner.exe` with the in-box .NET Framework compiler. |
 | `build-winpe.cmd` | Builds the WinPE rescue ISO from the command line. |
