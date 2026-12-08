@@ -123,6 +123,8 @@ dism /Image:"%MNT%" /Set-ScratchSpace:512
 rem --- embed DriveCloner and auto-launch it ---
 if not exist "%MNT%\DriveCloner" mkdir "%MNT%\DriveCloner"
 copy /y "%APP%" "%MNT%\DriveCloner\" >nul
+rem  restic.exe (encrypted vault backups), when it is next to this script, so vaults work offline on the USB.
+if exist "%HERE%restic.exe" copy /y "%HERE%restic.exe" "%MNT%\DriveCloner\" >nul
 
 > "%MNT%\Windows\System32\startnet.cmd" echo wpeinit
 >> "%MNT%\Windows\System32\startnet.cmd" echo start "DriveCloner" /wait "%%SystemDrive%%\DriveCloner\DriveCloner.exe"

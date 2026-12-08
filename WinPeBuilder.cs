@@ -184,6 +184,9 @@ namespace DriveCloner
             File.Copy(appExe, Path.Combine(appDir, "DriveCloner.exe"), true);
             string chntpw = Path.Combine(Path.GetDirectoryName(appExe) ?? ".", "chntpw.exe");
             if (File.Exists(chntpw)) File.Copy(chntpw, Path.Combine(appDir, "chntpw.exe"), true);
+            // restic.exe (encrypted vault backups) when it sits next to DriveCloner.exe, so vaults work offline on the USB.
+            string restic = Path.Combine(Path.GetDirectoryName(appExe) ?? ".", Restic.ExeName);
+            if (File.Exists(restic)) File.Copy(restic, Path.Combine(appDir, Restic.ExeName), true);
 
             string startnet = Path.Combine(mnt, @"Windows\System32\startnet.cmd");
             File.WriteAllText(startnet, "wpeinit\r\nstart \"DriveCloner\" /wait \"%SystemDrive%\\DriveCloner\\DriveCloner.exe\"\r\ncmd.exe\r\n");
@@ -1375,7 +1378,7 @@ namespace DriveCloner
                     Directory.CreateDirectory(appDir);
                     File.Copy(appExe, Path.Combine(appDir, "DriveCloner.exe"), true);
                     string side = Path.GetDirectoryName(appExe) ?? ".";
-                    foreach (string extra in new string[] { "chntpw.exe" })
+                    foreach (string extra in new string[] { "chntpw.exe", Restic.ExeName })
                         if (File.Exists(Path.Combine(side, extra))) File.Copy(Path.Combine(side, extra), Path.Combine(appDir, extra), true);
                     string startnet = Path.Combine(sys32, "startnet.cmd");
                     string cur = File.Exists(startnet) ? File.ReadAllText(startnet) : "";

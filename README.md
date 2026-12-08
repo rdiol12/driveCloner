@@ -25,6 +25,26 @@ The built exe is **not** committed to the repo — it is produced by the build. 
 
 ---
 
+## Encrypted vault backups
+
+On the **Back up a drive** tab, choose *Exact copy of the drive* and tick **Encrypt with a password, only store what
+changed (vault)**. *Save to* becomes a folder (a USB drive, second disk or network share). The backup is made by
+[restic](https://restic.net) (BSD-2-Clause, free to redistribute):
+
+- **Encrypted** with AES-256 under your password. DriveCloner never stores the password; without it the vault cannot
+  be opened by anyone.
+- **Compressed** (zstd) and **incremental**: each run reads the whole drive again, but only chunks that changed are
+  stored, so many dated versions fit in little space.
+- **Restore**: *Restore a backup* tab, Browse..., open the vault folder and pick its `config` file, press Restore,
+  type the password and pick a dated version. **Check this backup** reads back and decrypts everything in the vault.
+
+`restic.exe` is looked for next to `DriveCloner.exe`; when it is missing DriveCloner downloads the latest release for
+the PC's processor (amd64 / arm64) from GitHub, checks its SHA-256 and saves it there. The rescue USB builders (in-app
+and `build-winpe.cmd`) copy a `restic.exe` that sits next to them into the image, so vaults work offline in WinPE.
+For an ARM64 rescue USB, put the arm64 `restic.exe` there.
+
+---
+
 ## The rescue USB (WinPE)
 
 The rescue USB is a minimal bootable WinPE that auto-launches DriveCloner, so you can back up or
@@ -193,3 +213,4 @@ Restore tab). DISM ships with both full Windows and WinPE, so this works the sam
 | `Build.cmd` | Builds `DriveCloner.exe` with the in-box .NET Framework compiler. |
 | `build-winpe.cmd` | Builds the WinPE rescue ISO from the command line. |
 | `app.manifest`, `app.ico` | Application manifest and icon. |
+| `Vault.cs`, `MainFormVault.cs` | Encrypted vault backups/restores through restic. |
