@@ -42,38 +42,8 @@ Two ways, both producing `DriveClonerPE.iso`:
 Either way needs the **Windows ADK** and the **Windows PE add-on**; they're downloaded and installed
 silently the first time (a couple of GB) and reused afterwards. ~8 GB free is recommended.
 
-Then copy `DriveClonerPE.iso` onto your Ventoy drive and boot it. It opens a Windows-style desktop
-(see below) and starts DriveCloner on it.
-
-### The rescue desktop
-
-WinPE has no Explorer, so DriveCloner brings its own desktop (`DriveCloner.exe /shell`), in the same
-Windows 11 look as the app, light or dark:
-
-- **Desktop icons** for This PC, DriveCloner, File Explorer, Command Prompt, Wi-Fi and your tools.
-- **Taskbar** with Start, pinned apps, every open window (click to switch / minimise, right-click to
-  close), the network status (click for the same panel as in the app) and a clock.
-- **Start** with search, WinPE's own tools (Command Prompt, PowerShell, Notepad, Registry Editor,
-  Task Manager, DiskPart), Wi-Fi and network drivers, your extra tools, and Restart / Shut down.
-- **Keys:** Windows key opens Start, Win+E File Explorer, Win+D show desktop, Win+R Run.
-- `wallpaper.jpg` / `.png` in the extra tools folder replaces the drawn wallpaper.
-- Closing the desktop (Start > power > Close the desktop) leaves a command prompt; get it back with
-  `X:\DriveCloner\DriveCloner.exe /shell`.
-
-### Extra tools
-
-Anything in an **`extra-tools`** folder next to `DriveCloner.exe` (or `build-winpe.cmd`) is copied into
-the USB and listed on the desktop and in Start. A **`DriveCloner-tools`** folder on the root of any
-drive (for example the Ventoy USB itself) is listed too, with no rebuild. Rules:
-
-- every `.exe` / `.cmd` / `.bat` directly in the folder is one entry;
-- every sub-folder is one tool (its `<folder name>.exe`, the 64-bit one, or the only program in it);
-- a `menu.txt` (in the folder or in a tool's sub-folder) lists exactly what to show, one per line:
-  `Name | path\to\program.exe | arguments | Category`.
-
-When building from the app, *Build rescue ISO* offers to download proven free, open-source tools
-from each project's own site into `extra-tools` (once, reused after): **Explorer++** (used as File
-Explorer), **Notepad++**, **7-Zip** and **TestDisk / PhotoRec**. No commercial tools are downloaded.
+Then copy `DriveClonerPE.iso` onto your Ventoy drive and boot it — DriveCloner starts automatically
+(close it to drop to a command prompt).
 
 ### Wired networking
 

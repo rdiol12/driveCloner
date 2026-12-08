@@ -37,22 +37,6 @@ namespace DriveCloner
         public static bool AdkReady { get { return File.Exists(AdkDism) && File.Exists(Path.Combine(OCS, "WinPE-NetFx.cab")); } }
 
         // True when running inside WinPE (the rescue USB), where auto-loading the host's drivers is wanted.
-        // What WinPE runs at boot: the DriveCloner desktop (which opens the app), and a command prompt if the desktop is
-        // ever closed - WinPE restarts the PC when startnet.cmd ends, so it must not end.
-        public const string StartNet = "wpeinit\r\nstart \"DriveCloner\" /wait \"%SystemDrive%\\DriveCloner\\DriveCloner.exe\" /shell\r\ncmd.exe\r\n";
-
-        // Copies the "extra-tools" folder next to DriveCloner.exe (the user's portable programs and the downloaded free
-        // tools) into the image, where the desktop and Start list them.
-        public static void CopyExtraTools(Job job, string appExe, string imageAppDir)
-        {
-            string src = Path.Combine(Path.GetDirectoryName(appExe) ?? ".", ShellCatalog.ToolsFolderName);
-            if (!Directory.Exists(src)) return;
-            string dst = Path.Combine(imageAppDir, ShellCatalog.ToolsFolderName);
-            try { if (Directory.Exists(dst)) Directory.Delete(dst, true); } catch (Exception) { }
-            if (job != null) job.Log("Copying the extra tools from " + src + " into the image...");
-            CopyTree(src, dst);
-        }
-
         public static bool IsWinPe()
         {
             try { using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\MiniNT")) return k != null; }
@@ -200,10 +184,9 @@ namespace DriveCloner
             File.Copy(appExe, Path.Combine(appDir, "DriveCloner.exe"), true);
             string chntpw = Path.Combine(Path.GetDirectoryName(appExe) ?? ".", "chntpw.exe");
             if (File.Exists(chntpw)) File.Copy(chntpw, Path.Combine(appDir, "chntpw.exe"), true);
-            CopyExtraTools(job, appExe, appDir);
 
             string startnet = Path.Combine(mnt, @"Windows\System32\startnet.cmd");
-            File.WriteAllText(startnet, StartNet);
+            File.WriteAllText(startnet, "wpeinit\r\nstart \"DriveCloner\" /wait \"%SystemDrive%\\DriveCloner\\DriveCloner.exe\"\r\ncmd.exe\r\n");
 
             job.Log("Committing the image...");
             Tool(job, AdkDism, "/Unmount-Image /MountDir:\"" + mnt + "\" /Commit", "Unmount-Image");
@@ -214,7 +197,7 @@ namespace DriveCloner
         }
 
         // Copies a folder tree (files + subfolders), overwriting.
-        internal static void CopyTree(string src, string dst)
+        private static void CopyTree(string src, string dst)
         {
             Directory.CreateDirectory(dst);
             foreach (string f in Directory.GetFiles(src))
@@ -1396,10 +1379,8 @@ namespace DriveCloner
                         if (File.Exists(Path.Combine(side, extra))) File.Copy(Path.Combine(side, extra), Path.Combine(appDir, extra), true);
                     string startnet = Path.Combine(sys32, "startnet.cmd");
                     string cur = File.Exists(startnet) ? File.ReadAllText(startnet) : "";
-                    WinPeBuilder.CopyExtraTools(job, appExe, appDir);
-                    // Older images start the app on its own; move them to the desktop too.
-                    if (cur.IndexOf("DriveCloner.exe", StringComparison.OrdinalIgnoreCase) < 0 || cur.IndexOf("/shell", StringComparison.OrdinalIgnoreCase) < 0)
-                        File.WriteAllText(startnet, WinPeBuilder.StartNet);
+                    if (cur.IndexOf("DriveCloner.exe", StringComparison.OrdinalIgnoreCase) < 0)
+                        File.WriteAllText(startnet, "wpeinit\r\nstart \"DriveCloner\" /wait \"%SystemDrive%\\DriveCloner\\DriveCloner.exe\"\r\ncmd.exe\r\n");
                     commit = true;
                 }
             }

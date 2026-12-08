@@ -50,9 +50,9 @@ namespace DriveCloner
             catch (Exception) { return false; }
         }
 
-        private static void RelaunchAsAdmin(string[] args)
+        private static void RelaunchAsAdmin()
         {
-            ProcessStartInfo psi = new ProcessStartInfo(Application.ExecutablePath, string.Join(" ", args));
+            ProcessStartInfo psi = new ProcessStartInfo(Application.ExecutablePath);
             psi.UseShellExecute = true;
             psi.Verb = "runas";
             Process.Start(psi);
@@ -77,7 +77,7 @@ namespace DriveCloner
             {
                 try
                 {
-                    RelaunchAsAdmin(args);
+                    RelaunchAsAdmin();
                     return 0;
                 }
                 catch (Win32Exception)
@@ -88,19 +88,7 @@ namespace DriveCloner
                 }
             }
 
-            // "/shell": the rescue USB's Windows-style desktop (startnet.cmd starts it; it opens the app window itself).
-            foreach (string a in args)
-                if (a.Equals("/shell", StringComparison.OrdinalIgnoreCase))
-                {
-                    bool noApp = Array.Exists(args, delegate(string x) { return x.Equals("/noapp", StringComparison.OrdinalIgnoreCase); });
-                    Application.Run(new DesktopShell(!noApp));
-                    return 0;
-                }
-
-            MainForm main = new MainForm();
-            if (Array.Exists(args, delegate(string x) { return x.Equals("/loaddrivers", StringComparison.OrdinalIgnoreCase); }))
-                main.LoadDriversOnStart = true;   // "Load network drivers" on the rescue desktop
-            Application.Run(main);
+            Application.Run(new MainForm());
             return 0;
         }
     }

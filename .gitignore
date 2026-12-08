@@ -8,6 +8,3 @@
 
 # hashcat potfile (cracked-hash cache) - never commit
 *.potfile
-
-# Downloaded free tools / your own portable programs for the rescue USB
-extra-tools/
