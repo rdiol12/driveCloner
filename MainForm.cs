@@ -3253,6 +3253,11 @@ namespace DriveCloner
             btnRam.Text = "RAM test...";
             btnRam.SetBounds(200, 280, 140, 28);
             btnRam.Click += delegate { OpenRamTest(); };
+            // Start other PCs from the rescue image over the network (PXE), with no USB stick.
+            Button btnNetBoot = new FluentButton();
+            btnNetBoot.Text = "Network boot (PXE)...";
+            btnNetBoot.SetBounds(348, 280, 206, 28);
+            btnNetBoot.Click += delegate { using (NetBootForm f = new NetBootForm()) f.ShowDialog(this); };
 
             // No-USB rescue: start the rescue environment from THIS PC's own boot menu.
             Button btnBootMenuAdd = new FluentButton();
@@ -3267,7 +3272,7 @@ namespace DriveCloner
 
             page.Controls.AddRange(new Control[] { intro, l1, cbVt, chkSecureBoot, chkGpt, chkImagesPart, nudIsoGb,
                                                    btnVtInstall, btnVtAdd, btnVtRescue, btnBootMenuAdd, btnBootMenuRemove, lnkZip, btnVtRefresh,
-                                                   btnVtBuildPe, btnVtLoadDrivers, btnVtDrivers, btnWifi, btnRemote, btnRam });
+                                                   btnVtBuildPe, btnVtLoadDrivers, btnVtDrivers, btnWifi, btnRemote, btnRam, btnNetBoot });
             return page;
         }
 
