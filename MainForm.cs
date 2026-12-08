@@ -161,6 +161,8 @@ namespace DriveCloner
         private DateTime lastSample;
         private double speed;
 
+        public bool LoadDriversOnStart;   // started from the rescue desktop's "Load network drivers"
+
         public MainForm()
         {
             Text = Title;
@@ -320,7 +322,8 @@ namespace DriveCloner
                 AppendLog("");
                 RefreshDisks(false);
                 NetMonitor.Start(this);     // live wired / Wi-Fi status for the network button and the Home page
-                AutoLoadDriversIfWinPe();   // in the rescue USB, borrow the booted machine's own drivers automatically
+                if (LoadDriversOnStart) BeginInvoke((MethodInvoker)LoadDriversIntoPe);
+                else AutoLoadDriversIfWinPe();   // in the rescue USB, borrow the booted machine's own drivers automatically
                 CheckBootMenuUpkeep();      // a stale / broken "DriveCloner Rescue" boot-menu entry on this PC?
             };
 
@@ -3461,6 +3464,12 @@ namespace DriveCloner
                 "It is hardware-dependent and may not work on every machine - wired Ethernet or USB tethering is always reliable. Add it anyway?",
                 "DriveCloner - Build rescue ISO (experimental WiFi)", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
             if (wifi) incl = true;   // WiFi needs this PC's NIC driver captured too
+            string toolsDir = Path.Combine(Path.GetDirectoryName(exe) ?? ".", ShellCatalog.ToolsFolderName);
+            bool freeTools = MessageBox.Show(this,
+                "Add free, open-source tools to the rescue desktop?\r\n\r\n" + FreeTools.Describe() + "\r\n" +
+                "They are downloaded from each project's own site into the \"" + ShellCatalog.ToolsFolderName + "\" folder next to DriveCloner.exe " +
+                "(once - later builds reuse them). Anything else you put in that folder is added to the USB too.",
+                "DriveCloner - Build rescue ISO (tools)", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes;
             string workRoot = PickWorkRoot();
             if (workRoot == null) { Info("Building WinPE needs a drive with at least ~3 GB free (plus room for the ADK on C:)."); return; }
 
@@ -3533,9 +3542,15 @@ namespace DriveCloner
                     if (count > 0) { j.Log("Captured " + count + " network driver package(s)."); driversDir = cap; }
                     else j.Log("No capturable network drivers were found (exit " + rc + ") - WinPE's built-in drivers will be used.");
                 }
+                if (freeTools)
+                {
+                    try { FreeTools.Fetch(j, toolsDir, Path.Combine(workRoot, "DriveClonerPE", "tools-dl")); }
+                    catch (OperationCanceledException) { throw; }
+                    catch (Exception ex) { j.Log("Free tools could not be downloaded (" + ex.Message.Split('\r')[0] + ") - building without them."); }
+                }
                 WinPeBuilder.Build(j, exe, driversDir, outIso, workRoot, wifi);
-                j.Summary = "Rescue ISO built:\r\n" + outIso + "\r\n\r\nAdd it to your Ventoy USB (step 2) and boot it - DriveCloner " +
-                            "starts automatically and, on another machine, auto-loads that machine's drivers." +
+                j.Summary = "Rescue ISO built:\r\n" + outIso + "\r\n\r\nAdd it to your Ventoy USB (step 2) and boot it - it opens a Windows-style " +
+                            "desktop with DriveCloner, File Explorer and your tools; DriveCloner starts automatically and, on another machine, auto-loads that machine's drivers." +
                             (wifi ? "\r\n\r\nExperimental WiFi was added: in the rescue app use \"Connect to WiFi\". If it can't start, use a cable or USB tether." : "");
             });
         }

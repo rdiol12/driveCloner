@@ -77,12 +77,14 @@ for %%P in (WMI NetFx Scripting PowerShell StorageWMI DismCmdlets) do (
 rem --- more scratch space (.NET GUI needs headroom) ---
 dism /Image:"%MNT%" /Set-ScratchSpace:512
 
-rem --- embed DriveCloner and auto-launch it ---
+rem --- embed DriveCloner and start its Windows-style desktop (taskbar, Start, File Explorer, your tools) ---
 if not exist "%MNT%\DriveCloner" mkdir "%MNT%\DriveCloner"
 copy /y "%APP%" "%MNT%\DriveCloner\" >nul
+rem  your own portable programs (and the free tools the app downloads) from an "extra-tools" folder next to this script
+if exist "%HERE%extra-tools" xcopy /e /i /y /q "%HERE%extra-tools" "%MNT%\DriveCloner\extra-tools\" >nul
 
 > "%MNT%\Windows\System32\startnet.cmd" echo wpeinit
->> "%MNT%\Windows\System32\startnet.cmd" echo start "DriveCloner" /wait "%%SystemDrive%%\DriveCloner\DriveCloner.exe"
+>> "%MNT%\Windows\System32\startnet.cmd" echo start "DriveCloner" /wait "%%SystemDrive%%\DriveCloner\DriveCloner.exe" /shell
 >> "%MNT%\Windows\System32\startnet.cmd" echo cmd.exe
 
 rem --- inject drivers (NIC / storage) from a "drivers" folder next to this script, if present ---
@@ -112,8 +114,8 @@ call MakeWinPEMedia /ISO "%WORK%\pe" "%HERE%DriveClonerPE.iso" || (echo ISO buil
 echo.
 echo ===========================================================================
 echo  DONE.  Created:  %HERE%DriveClonerPE.iso
-echo  Copy that .iso onto your Ventoy drive and boot it - DriveCloner starts
-echo  automatically (close it to drop to a command prompt).
+echo  Copy that .iso onto your Ventoy drive and boot it - it opens a desktop
+echo  with DriveCloner, File Explorer and your extra tools.
 echo ===========================================================================
 pause
 exit /b 0
