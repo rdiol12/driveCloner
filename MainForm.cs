@@ -504,12 +504,23 @@ namespace DriveCloner
             btnUnlock.Text = "Unlock a BitLocker drive...";
             btnUnlock.SetBounds(398, 632, 200, 30);
             btnUnlock.Click += delegate { UnlockBitLocker(); };
-            Label padBottom = new Label(); padBottom.SetBounds(12, 664, 10, 10);
+
+            // ---- checking a PC: proven free tools, downloaded on demand ----
+            Label sep6 = new Label(); sep6.BorderStyle = BorderStyle.Fixed3D; sep6.SetBounds(12, 676, 722, 2);
+            sep6.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            Label lk = new Label();
+            lk.Text = "Check a PC: measure how fast a drive and the processor are (Microsoft DiskSpd and 7-Zip's benchmark).";
+            lk.SetBounds(12, 688, 722, 20);
+            Button btnBench = new FluentButton();
+            btnBench.Text = "Speed test...";
+            btnBench.SetBounds(220, 712, 140, 30);
+            btnBench.Click += delegate { using (BenchForm f = new BenchForm()) f.ShowDialog(this); };
+            Label padBottom = new Label(); padBottom.SetBounds(12, 744, 10, 10);
 
             page.AutoScroll = true;
             page.Controls.AddRange(new Control[] { lc, btnCvConvert, sep, lv, btnVfCreate, btnVfVerify, sep2, lu, btnUniversal,
                 sep3, lb, cboBootDisk, btnBootRefresh, btnToUefi, btnToLegacy, sep4, lw, btnWimToVhdx,
-                sep5, ld, btnDeploy, btnPack, btnLibrary, btnInventory, btnReports, btnUnlock, padBottom });
+                sep5, ld, btnDeploy, btnPack, btnLibrary, btnInventory, btnReports, btnUnlock, sep6, lk, btnBench, padBottom });
             return page;
         }
 

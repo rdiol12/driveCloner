@@ -268,6 +268,10 @@ batch file use `start /wait "" DriveCloner.exe /backup ...` so the script waits 
 
 ---
 
+## Speed test
+
+Tools > **Speed test...** measures a drive and the processor with proven free tools: Microsoft [DiskSpd](https://github.com/microsoft/diskspd) (the engine behind CrystalDiskMark) for sequential and 4 KB random read/write, and 7-Zip's built-in benchmark for one core and all cores (in MIPS, comparable with 7-Zip's published results). A drive letter is tested with a 1 GB file that is deleted afterwards; a whole disk is tested read-only, so nothing is written to a drive you want to recover data from. Both tools are downloaded the first time into a `DriveCloner-tools` folder and work on the rescue USB too.
+
 ## Releases
 
 Every merge to `main` triggers a GitHub Actions workflow
