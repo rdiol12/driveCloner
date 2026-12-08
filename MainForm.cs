@@ -1574,7 +1574,7 @@ namespace DriveCloner
 
             btnRecNewSid.Text = "New Machine SID...";
             btnRecNewSid.SetBounds(180, 258, 210, 27);
-            btnRecNewSid.Click += delegate { StartNewSid(); };
+            btnRecNewSid.Click += delegate { StartChangeSid(); };
             btnRecDeleteUser.Click += delegate { StartDeleteLocalUser(); };
 
             Label lNewUser = new Label();
