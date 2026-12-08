@@ -2904,6 +2904,7 @@ namespace DriveCloner
             chkBkVault.SetBounds(350, 118, 384, 22);
             chkBkVault.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             chkBkVault.CheckedChanged += delegate { UpdateBackupMode(); };
+            page.Controls.Add(chkBkVault);
 
             chkBkSkipBad.Text = "Keep going if the drive has unreadable sectors (they become zeros in the file)";
             chkBkSkipBad.SetBounds(12, 142, 722, 22);
@@ -2948,7 +2949,6 @@ namespace DriveCloner
 
             page.Controls.AddRange(new Control[] { l1, cbBkDrive, rbBkImg, rbBkWim, rbBkFiles, lblBkKind, chkBkVerify, chkBkSkipBad,
                                                    lblBkPart, cbBkPart, chkBkSmall, l2, txtBkFile, btnBkNet, btnBkBrowse, hint, btnBkStart });
-            page.Controls.Add(chkBkVault);
             UpdateBackupMode();
             return page;
         }
