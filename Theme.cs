@@ -320,6 +320,11 @@ namespace DriveCloner
                     case "disk":
                         RR(3, 6, 18, 12); g.FillEllipse(b, x + 15.5f * u, y + 10.5f * u, 3 * u, 3 * u);
                         break;
+                    case "ram":   // a memory stick: board, chips, contact pins
+                        RR(2, 7, 20, 9); g.FillRectangle(b, x + 5 * u, y + 9.5f * u, 3 * u, 4 * u); g.FillRectangle(b, x + 10.5f * u, y + 9.5f * u, 3 * u, 4 * u);
+                        g.FillRectangle(b, x + 16 * u, y + 9.5f * u, 3 * u, 4 * u);
+                        for (int i = 0; i < 5; i++) g.DrawLine(p, P(4.5f + i * 3.75f, 16), P(4.5f + i * 3.75f, 19));
+                        break;
                     case "ethernet":
                         RR(3, 3, 18, 11); g.DrawLine(p, P(12, 14), P(12, 19)); g.DrawLine(p, P(7, 20), P(17, 20));
                         g.DrawLines(p, new PointF[] { P(9, 6.5f), P(9, 10), P(15, 10), P(15, 6.5f) });
