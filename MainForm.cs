@@ -3173,6 +3173,12 @@ namespace DriveCloner
             btnRemote.SetBounds(12, 280, 180, 28);
             btnRemote.Click += delegate { using (RemoteAccessForm f = new RemoteAccessForm()) f.ShowDialog(this); };
 
+            // Start other PCs from the rescue image over the network (PXE), with no USB stick.
+            Button btnNetBoot = new FluentButton();
+            btnNetBoot.Text = "Network boot (PXE)...";
+            btnNetBoot.SetBounds(200, 280, 206, 28);
+            btnNetBoot.Click += delegate { using (NetBootForm f = new NetBootForm()) f.ShowDialog(this); };
+
             // No-USB rescue: start the rescue environment from THIS PC's own boot menu.
             Button btnBootMenuAdd = new FluentButton();
             btnBootMenuAdd.Text = "Add DriveCloner to this PC's boot menu";
@@ -3186,7 +3192,7 @@ namespace DriveCloner
 
             page.Controls.AddRange(new Control[] { intro, l1, cbVt, chkSecureBoot, chkGpt, chkImagesPart, nudIsoGb,
                                                    btnVtInstall, btnVtAdd, btnVtRescue, btnBootMenuAdd, btnBootMenuRemove, lnkZip, btnVtRefresh,
-                                                   btnVtBuildPe, btnVtLoadDrivers, btnVtDrivers, btnWifi, btnRemote });
+                                                   btnVtBuildPe, btnVtLoadDrivers, btnVtDrivers, btnWifi, btnRemote, btnNetBoot });
             return page;
         }
 

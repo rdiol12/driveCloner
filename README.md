@@ -182,6 +182,10 @@ Notes: the screen password uses only its first 8 characters (a VNC limit), and t
 stored on the USB stick, so use one just for this. Optional: put SSH public keys in
 `remote-tools\authorized_keys` to log in with a key. Use it on a network you trust: VNC itself is not
 encrypted (SSH is). Not added to ARM64 images built without x64 emulation.
+### Network boot (PXE)
+
+Boot USB > **Network boot (PXE)...** starts other PCs on the same network from the rescue ISO with no USB stick. Pick the ISO (ours or a Win10XPE build), press Start, then pick network/PXE boot in the other PC's boot menu. This PC only answers PCs that ask to network boot (proxyDHCP, like pixiecore and dnsmasq's proxy mode), and the router keeps handing out addresses. The boot itself uses [iPXE](https://ipxe.org)'s Microsoft-signed build and [wimboot](https://ipxe.org/wimboot), downloaded the first time, so it works on UEFI with Secure Boot on and on legacy BIOS. It needs a normal Windows PC as the server, a cable on the PC that boots, and the window kept open.
+
 ## Restoring single files and folders
 
 On the *Restore a backup* page pick the backup and press **Restore files...**. The backup is opened
