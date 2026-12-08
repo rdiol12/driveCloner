@@ -52,6 +52,7 @@ namespace DriveCloner
         private readonly CheckBox chkBkVerify = new FluentCheck();
         private readonly CheckBox chkBkSkipBad = new FluentCheck();
         private readonly CheckBox chkBkSmall = new FluentCheck();
+        private readonly CheckBox chkBkChanges = new FluentCheck();   // .wim: add a new version holding only what changed
         private readonly TextBox txtBkFile = new TextBox();
         private readonly Button btnBkBrowse = new FluentButton();
         private readonly Button btnBkNet = new FluentButton();
@@ -2910,7 +2911,12 @@ namespace DriveCloner
             cbBkPart.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 
             chkBkSmall.Text = "Make the file as small as possible (slower)";
-            chkBkSmall.SetBounds(12, 146, 722, 22);
+            chkBkSmall.SetBounds(12, 146, 330, 22);
+
+            chkBkChanges.Text = "Only save what changed since last time (incremental)";
+            chkBkChanges.SetBounds(350, 146, 384, 22);
+            chkBkChanges.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            chkBkChanges.CheckedChanged += delegate { UpdateBackupMode(); };
 
             Label l2 = new Label();
             l2.Text = "Save to:";
@@ -2941,7 +2947,7 @@ namespace DriveCloner
             btnBkStart.Click += delegate { StartBackup(); };
 
             page.Controls.AddRange(new Control[] { l1, cbBkDrive, rbBkImg, rbBkWim, rbBkFiles, lblBkKind, chkBkVerify, chkBkSkipBad,
-                                                   lblBkPart, cbBkPart, chkBkSmall, l2, txtBkFile, btnBkNet, btnBkBrowse, hint, btnBkStart });
+                                                   lblBkPart, cbBkPart, chkBkSmall, chkBkChanges, l2, txtBkFile, btnBkNet, btnBkBrowse, hint, btnBkStart });
             UpdateBackupMode();
             return page;
         }
@@ -5476,6 +5482,9 @@ namespace DriveCloner
         private const string FilesExplained = "Copies every file that can still be read into a folder; files on damaged spots are skipped " +
             "and listed. Best for a failing drive. Run it again to continue - files already copied are skipped. Not bootable.";
 
+        private const string WimIncrementalExplained = "Incremental: the first run saves everything; every later run adds a new " +
+            "dated version to the SAME .wim that only takes space for files that changed. Any version can be restored.";
+
         private void UpdateBackupMode()
         {
             bool img = rbBkImg.Checked, wim = rbBkWim.Checked, files = rbBkFiles.Checked;
@@ -5485,6 +5494,9 @@ namespace DriveCloner
             lblBkPart.Visible = wim || files;
             cbBkPart.Visible = wim || files;
             chkBkSmall.Visible = wim;
+            chkBkChanges.Visible = wim;
+            chkBkSmall.Enabled = !(wim && chkBkChanges.Checked);   // a new version keeps the file's existing compression
+            if (wim && chkBkChanges.Checked) lblBkKind.Text = WimIncrementalExplained;
             cbBkPart.Items.Clear();
             FillBackupParts();
             SuggestBackupPath();
@@ -5592,6 +5604,8 @@ namespace DriveCloner
             string folder = SuggestedFolder(source);
             if (folder == null) return "";
             string stem = SafeName(source.Name) + "-" + DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            if (ext == ".wim" && chkBkChanges.Checked)
+                return Path.Combine(folder, SafeName(source.Name) + "-incremental.wim");   // same name every time: versions pile up in it
             string path = Path.Combine(folder, stem + ext);
             if (ext.Length == 0) return path;
             for (int i = 2; File.Exists(path) && i < 100; i++)
@@ -5835,7 +5849,11 @@ namespace DriveCloner
                 catch (Exception) { }
             }
             bool append = false;
-            if (File.Exists(path))
+            if (File.Exists(path) && chkBkChanges.Checked)
+            {
+                append = true;   // incremental: add a new version, no question
+            }
+            else if (File.Exists(path))
             {
                 DialogResult ex = MessageBox.Show(this,
                     Path.GetFileName(path) + " already exists.\r\n\r\n" +
@@ -5849,7 +5867,7 @@ namespace DriveCloner
 
             string name = (volume.HasWindows ? "Windows" : (volume.Label.Length > 0 ? volume.Label : "Drive " + volume.Letter)) +
                           " from " + (disk.Name.Length > 0 ? disk.Name : "disk " + disk.Number) +
-                          ", " + DateTime.Now.ToString(append ? "yyyy-MM-dd HH.mm" : "yyyy-MM-dd", CultureInfo.InvariantCulture);
+                          ", " + DateTime.Now.ToString(append || chkBkChanges.Checked ? "yyyy-MM-dd HH.mm" : "yyyy-MM-dd", CultureInfo.InvariantCulture);
             bool smallest = chkBkSmall.Checked;
             bool appendF = append;
             StartOp(delegate(Job j)
@@ -6734,7 +6752,19 @@ namespace DriveCloner
             bool kit = RestoreKit.Write(folder);
             StringBuilder sum = new StringBuilder(volume.Root + (append ? " was added as a new image to\r\n" : " was saved to\r\n") + wimPath +
                                                   "  (" + Util.Size(new FileInfo(wimPath).Length) + ")");
-            if (append) sum.Append("\r\n\r\nWhen restoring, pick the image by its name/date in the \"Edition\" list.");
+            if (append)
+            {
+                sum.Append("\r\n\r\nWhen restoring, pick the version by its name/date in the \"Edition\" list.");
+                try
+                {
+                    List<WimEdition> versions = Wim.Editions(wimPath);
+                    sum.Append("\r\n\r\nThe file now holds " + versions.Count + " version" + (versions.Count == 1 ? "" : "s") + ":");
+                    int from = Math.Max(0, versions.Count - 5);
+                    if (from > 0) sum.Append("\r\n   ... (" + from + " older)");
+                    for (int i = from; i < versions.Count; i++) sum.Append("\r\n   " + versions[i].Index + ". " + versions[i].Name);
+                }
+                catch (Exception) { }
+            }
             sum.Append("\r\n\r\nTo put it onto a drive: the \"Restore a backup\" tab here.");
             if (kit)
                 sum.Append("\r\n\r\nTo restore it from the boot menu on any PC: start that PC from your boot USB, open a command window " +

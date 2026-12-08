@@ -125,6 +125,16 @@ Grab the latest build from the repo's **Releases** page.
 
 ---
 
+## Incremental backups
+
+On the **Back up a drive** tab, choose *Windows only (.wim)* and tick **Only save what changed since last time**.
+The file gets a fixed name (`<drive>-incremental.wim`) so every run finds it: the first run saves everything, each
+later run adds a new dated version with DISM `/Append-Image`. WIM stores each file's data once, so a new version only
+takes space for files that changed, and every version stays restorable (pick it by date in the *Edition* list on the
+Restore tab). DISM ships with both full Windows and WinPE, so this works the same on the rescue USB.
+
+---
+
 ## Repository layout
 
 | File | Purpose |
