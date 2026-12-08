@@ -25,7 +25,7 @@ namespace DriveCloner
         private static readonly string[] Packages = { "WMI", "NetFx", "Scripting", "PowerShell", "StorageWMI", "DismCmdlets" };
         // BitLocker in the rescue environment: EnhancedStorage first, then SecureStartup (which needs WMI, added above).
         // RNDIS = phone USB tethering (Microsoft's own package, always the same build as the WinPE, so it always loads).
-        private static readonly string[] OptionalPackages = { "EnhancedStorage", "SecureStartup", "RNDIS" };
+        private static readonly string[] OptionalPackages = { "EnhancedStorage", "SecureStartup", "RNDIS", "Dot3Svc" };
 
         private static string Pf86 { get { return Environment.GetEnvironmentVariable("ProgramFiles(x86)") ?? @"C:\Program Files (x86)"; } }
         private static string Kit { get { return Path.Combine(Pf86, @"Windows Kits\10\Assessment and Deployment Kit"); } }
@@ -123,15 +123,18 @@ namespace DriveCloner
                     Tool(job, AdkDism, "/Image:\"" + mnt + "\" /Add-Package /PackagePath:\"" + lang + "\"", "Add-Package " + p + " en-us");
             }
 
-            // Optional: BitLocker support (manage-bde) so an encrypted disk can be unlocked in the rescue environment.
-            // Not fatal when a package is missing from this ADK or refuses to install.
+            // Optional: BitLocker support (manage-bde) so an encrypted disk can be unlocked in the rescue environment,
+            // phone USB tethering, and Microsoft's own Wired AutoConfig (dot3svc). Dot3Svc must be added here, BEFORE the
+            // WiFi graft runs: the graft then finds dot3svc "already in WinPE" and keeps the official package instead
+            // of copying the service from a PC (a copied dot3svc quits with error 87). Not fatal when a package is missing from this ADK or refuses to install.
             foreach (string p in OptionalPackages)
             {
                 try
                 {
                     string cab = Path.Combine(OCS, "WinPE-" + p + ".cab");
                     if (!File.Exists(cab)) { job.Log("Optional WinPE-" + p + " is not in this ADK - skipped."); continue; }
-                    job.Log("Adding WinPE-" + p + (p == "RNDIS" ? " (phone USB tethering)..." : " (BitLocker support)..."));
+                    job.Log("Adding WinPE-" + p + (p == "RNDIS" ? " (phone USB tethering)..." :
+                                                     p == "Dot3Svc" ? " (Wired AutoConfig, 802.1X wired network)..." : " (BitLocker support)..."));
                     Tool(job, AdkDism, "/Image:\"" + mnt + "\" /Add-Package /PackagePath:\"" + cab + "\"", "Add-Package " + p);
                     string lang = Path.Combine(OCS, "en-us", "WinPE-" + p + "_en-us.cab");
                     if (File.Exists(lang))
@@ -233,7 +236,7 @@ namespace DriveCloner
             "MobileNetworking.dll", "npmproxy.dll", "IpNatHlpClient.dll", "deviceassociation.dll", "WFDSConMgr.dll", "WiFiDisplay.dll",
             "netshell.dll"
         };
-        private static readonly string[] WifiForceSameBuild = { "wlanutil.dll" };
+        private static readonly string[] WifiForceSameBuild = { "wlanutil.dll", "sysntfy.dll" };
         private static readonly string[] WifiDrivers =
         {
             "nwifi.sys", "vwifibus.sys", "vwififlt.sys", "vwifimp.sys", "ndisuio.sys", "wdiwifi.sys", "WifiCx.sys", "NetAdapterCx.sys"
@@ -395,7 +398,7 @@ namespace DriveCloner
         // It is the preferred WiFi source: it matches the rescue WinPE, so the WiFi stack loads on EVERY PC.
         public static string AppWinRePath
         {
-            get { return Path.Combine(Path.GetDirectoryName(Application.ExecutablePath) ?? ".", @"WinRE\winre.wim"); }
+            get { return Path.Combine(Path.GetDirectoryName(typeof(WinPeBuilder).Assembly.Location) ?? ".", @"WinRE\winre.wim"); }
         }
 
         // Copies Windows\System32\Recovery\Winre.wim out of a Windows installation ISO into destWim. Handles both
@@ -703,6 +706,15 @@ namespace DriveCloner
             }
         }
 
+        // Compares the numeric file versions. The FileVersion STRING is not enough: wlanutil.dll carries the same string
+        // in the original (10.0.26100.1) and the patched (10.0.26100.9444) copy, so a string compare never replaced it.
+        private static bool SameFileVersion(string a, string b)
+        {
+            FileVersionInfo x = FileVersionInfo.GetVersionInfo(a), y = FileVersionInfo.GetVersionInfo(b);
+            return x.FileMajorPart == y.FileMajorPart && x.FileMinorPart == y.FileMinorPart &&
+                   x.FileBuildPart == y.FileBuildPart && x.FilePrivatePart == y.FilePrivatePart;
+        }
+
         // All registry work of the graft. Source and destination keys are HKLM-relative (live hive or loaded offline hive).
         private static void GraftWifiRegistry(Job job, string srcSys, string srcSw, string dCs, string dSw, string dSys32)
         {
@@ -761,6 +773,19 @@ namespace DriveCloner
                         if (Convert.ToInt32(k.GetValue("Start", 3), CultureInfo.InvariantCulture) == 2)
                             k.SetValue("Start", 3, Microsoft.Win32.RegistryValueKind.DWord);
                         k.DeleteValue("DelayedAutostart", false);
+                        if (string.Equals(svc, "WlanSvc", StringComparison.OrdinalIgnoreCase))
+                        {
+                            // Register WlanSvc the way WinRE does: own-process type in its own WlansvcGroup with
+                            // CoInitializeSecurityParam. This alone does NOT cure error 87 (that is the sysntfy.dll
+                            // build mismatch, fixed in GraftWifi); it only matches the one WinPE-family image where
+                            // WlanSvc is known to start. The regex below then adds WlanSvc to the new group.
+                            k.SetValue("ImagePath", @"%SystemRoot%\system32\svchost.exe -k WlansvcGroup", Microsoft.Win32.RegistryValueKind.ExpandString);
+                            k.SetValue("Type", 0x20, Microsoft.Win32.RegistryValueKind.DWord);
+                            using (Microsoft.Win32.RegistryKey g = Microsoft.Win32.Registry.LocalMachine.CreateSubKey(
+                                       dSw + @"\Microsoft\Windows NT\CurrentVersion\Svchost\WlansvcGroup"))
+                                if (g != null) g.SetValue("CoInitializeSecurityParam", 1, Microsoft.Win32.RegistryValueKind.DWord);
+                            job.Log("  WlanSvc: registered in svchost group WlansvcGroup (as in WinRE).");
+                        }
                         string image = Convert.ToString(k.GetValue("ImagePath", "", Microsoft.Win32.RegistryValueOptions.DoNotExpandEnvironmentNames), CultureInfo.InvariantCulture);
                         Match m = Regex.Match(image ?? "", @"svchost(?:\.exe)?""?\s.*?-k\s+""?([^\s""]+)", RegexOptions.IgnoreCase);
                         if (m.Success) EnsureSvchostGroup(job, srcSw, dSw, m.Groups[1].Value, svc);
@@ -903,8 +928,11 @@ namespace DriveCloner
                 string srcSys = @"SYSTEM\CurrentControlSet", srcSw = "SOFTWARE", srcName = "this PC's running Windows";
                 bool matched = false;
 
-                // 1. an attached installed Windows whose build matches this WinPE.
-                foreach (string winRoot in AttachedWindowsRoots())
+                // 1. an attached installed Windows whose build matches this WinPE - unless a WinRE is stored with the
+                //    app: that one was picked to match the ADK's WinPE and wins (FindWinReWim returns it first).
+                bool storedWinRe = File.Exists(AppWinRePath);
+                if (storedWinRe) job.Log("  Using the WinRE stored with the app (" + AppWinRePath + ") as the WLAN source.");
+                foreach (string winRoot in storedWinRe ? new List<string>() : AttachedWindowsRoots())
                 {
                     int b = WlanBuildOf(winRoot);
                     string at = Path.GetPathRoot(winRoot) ?? winRoot;
@@ -1010,20 +1038,27 @@ namespace DriveCloner
                     foreach (string lang in langs)
                         if (CopyMissing(Path.Combine(sSys32, lang, f + ".mui"), Path.Combine(dSys32, lang, f + ".mui"), job)) files++;
                 }
-                // WiFi-only files WinPE already ships in ITS build: replace them so the whole WiFi set is one build
+                // Files WinPE already ships in ITS build: replace them so the whole WiFi set is one build
                 // (an offline scan found WinPE's own wlanutil.dll mixed in with the source's wlansvc/wlanapi).
+                // sysntfy.dll is the Winlogon-notification helper WlanSvc loads first (SysNotifyStartServer): the ADK's
+                // original-release copy next to a patched wlansvc.dll makes WlanSvc quit with error 87 right after loading it.
                 foreach (string f in WifiForceSameBuild)
                 {
                     string from = Path.Combine(sSys32, f), to = Path.Combine(dSys32, f);
                     if (!File.Exists(from) || !File.Exists(to)) continue;
                     try
                     {
-                        if (FileVersionInfo.GetVersionInfo(from).FileVersion == FileVersionInfo.GetVersionInfo(to).FileVersion) continue;
+                        if (SameFileVersion(from, to)) continue;
                         // WinPE's system files belong to TrustedInstaller: take ownership so the copy is allowed.
                         Proc.Run(Path.Combine(Environment.SystemDirectory, "takeown.exe"), "/f \"" + to + "\" /a", null, null, new StringBuilder());
                         Proc.Run(Path.Combine(Environment.SystemDirectory, "icacls.exe"), "\"" + to + "\" /grant *S-1-5-32-544:F", null, null, new StringBuilder());
                         File.SetAttributes(to, FileAttributes.Normal);
+                        // WinPE's system files are hard links into WinSxS: overwriting one in place inside the mounted
+                        // image silently keeps the OLD content. Remove the link first, then copy, then check the result.
+                        File.Delete(to);
                         File.Copy(from, to, true);
+                        if (!SameFileVersion(from, to))
+                            throw new IOException("the image still has the old version");
                         files++;
                         job.Log("  replaced " + f + " with the WLAN source's copy (keeps the WiFi set one build).");
                     }
