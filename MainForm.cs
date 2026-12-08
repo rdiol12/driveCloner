@@ -5151,6 +5151,13 @@ namespace DriveCloner
         private static void WriteDisk(Job job, IBlockIO input, long length, DiskInfo dst, bool verify, bool skipBad,
                                       string sourceName, string readAdvice)
         {
+            WriteDisk(job, input, length, dst, verify, skipBad, sourceName, readAdvice, null);
+        }
+
+        // point != null: an image restore that saves a resume journal as it goes, and may start part-way (point.StartAt).
+        private static void WriteDisk(Job job, IBlockIO input, long length, DiskInfo dst, bool verify, bool skipBad,
+                                      string sourceName, string readAdvice, ResumePoint point)
+        {
             job.ThrowIfCancelled();
             job.Begin("Erasing the destination's partition table", 0);
             job.Log("Erasing disk " + dst.Number + "...");
@@ -5164,11 +5171,23 @@ namespace DriveCloner
                         Util.Size(output.Length) + ", " + Util.Size(length) + " needed).");
 
                 ulong[] hashes = verify ? CopyEngine.NewHashTable(length) : null;
+                if (point != null)
+                {
+                    // Always keep the block checksums on a resumable restore, so a later run can still check everything.
+                    hashes = point.StartAt > 0 && point.Journal.Hashes != null ? point.Journal.Hashes : CopyEngine.NewHashTable(length);
+                }
                 job.Log("Copying " + Util.Size(length) + " from " + sourceName + " to disk " + dst.Number + "...");
                 job.Begin("Copying", length);
                 try
                 {
-                    CopyEngine.Copy(job, input, output, length, true, skipBad, hashes);
+                    if (point == null)
+                        CopyEngine.Copy(job, input, output, length, true, skipBad, hashes);
+                    else
+                    {
+                        ulong[] table = hashes;
+                        CopyEngine.CopyResumable(job, input, output, length, point.StartAt, true, skipBad, table, false,
+                            delegate(long done) { point.Checkpoint(job, done, table); });
+                    }
                 }
                 catch (DeviceGoneException) { throw; }
                 catch (IOException ex)
@@ -5292,33 +5311,64 @@ namespace DriveCloner
 
         private static void SaveImageWork(Job job, DiskInfo src, string path, bool verify, bool skipBad)
         {
+            SaveImageWork(job, src, path, verify, skipBad, null);
+        }
+
+        // resume != null continues an unfinished backup of the same drive into the same file (see Resume.cs).
+        private static void SaveImageWork(Job job, DiskInfo src, string path, bool verify, bool skipBad, ResumeJournal resume)
+        {
             job.Begin("Checking the drive", 0);
             CheckUnchanged(src, "source");
             long length = PreflightSource(src, skipBad);
             job.Log("Drive responds. Size: " + Util.Size(length) + ".");
+            if (resume != null && (resume.Length != length || resume.DiskKey != ResumeJournal.KeyFor(src) || !File.Exists(path)))
+            {
+                job.Log("The unfinished backup does not match this drive any more - starting over.");
+                resume = null;
+            }
 
             List<SafeFileHandle> locks = new List<SafeFileHandle>();
             SnapshotSet snaps = null;
             string frozenAt = null;
             bool vhd = Vhd.IsVhdName(path);
             bool complete = false;
+            ResumePoint point = new ResumePoint();
+            point.File = ResumeJournal.BackupPath(path);
+            if (resume == null) ResumeJournal.Delete(point.File);
             BackupCheck.Delete(path);
             try
             {
                 snaps = FreezeSource(job, src, locks);
                 if (snaps != null) frozenAt = snaps.TakenAt.ToString("HH:mm", CultureInfo.InvariantCulture);
+                if (snaps != null && resume != null)
+                {
+                    // A snapshot shows the drive as it is NOW; the part saved earlier shows it as it was then - mixing them
+                    // would give a backup that is neither. Only a drive that is not running Windows can be continued.
+                    job.Log("This drive is in use, so the backup is taken from a fresh snapshot - it starts over.");
+                    resume = null;
+                }
+                point.Journal = new ResumeJournal();
+                point.Journal.Kind = "backup";
+                point.Journal.DiskKey = ResumeJournal.KeyFor(src);
+                point.Journal.Length = length;
+                point.Journal.Live = snaps != null;
+                point.StartAt = resume != null ? resume.Done : 0;
 
                 using (DeviceIO raw = new DeviceIO(src.Number, false))
-                using (FileIO output = new FileIO(path, true))
+                using (ResilientFile output = new ResilientFile(job, path, true, resume == null))
                 {
                     IBlockIO input = snaps != null ? snaps.Wrap(raw) : raw;
                     output.TrySetSparse();
-                    ulong[] hashes = CopyEngine.NewHashTable(length);
-                    job.Log("Saving disk " + src.Number + " to " + path + "...");
+                    ulong[] hashes = resume != null ? resume.Hashes : CopyEngine.NewHashTable(length);
+                    if (resume != null)
+                        job.Log("Continuing the unfinished backup of disk " + src.Number + " in " + path + " from " + resume.Progress() + "...");
+                    else
+                        job.Log("Saving disk " + src.Number + " to " + path + "...");
                     job.Begin("Saving the backup", length);
                     try
                     {
-                        CopyEngine.Copy(job, input, output, length, false, skipBad, hashes, true);
+                        CopyEngine.CopyResumable(job, input, output, length, point.StartAt, false, skipBad, hashes, true,
+                            delegate(long done) { if (!point.Journal.Live) point.Checkpoint(job, done, hashes); });
                         output.SetLength(length);
                         if (vhd)
                         {
@@ -5359,6 +5409,7 @@ namespace DriveCloner
                     }
                 }
                 complete = true;
+                point.Finish();
             }
             finally
             {
@@ -5366,7 +5417,17 @@ namespace DriveCloner
                 VolumeLock.Release(locks);
                 if (!complete)
                 {
-                    try { File.Delete(path); } catch (Exception) { }
+                    ResumeJournal kept = ResumeJournal.TryLoad(point.File);
+                    if (kept != null && kept.Done > 0 && !kept.Live && File.Exists(path))
+                    {
+                        job.Log("The unfinished backup was KEPT (" + kept.Progress() + "). Start the same backup again - same drive, " +
+                                "same file - to continue from there instead of from zero. It cannot be restored until it is finished.");
+                    }
+                    else
+                    {
+                        try { File.Delete(path); } catch (Exception) { }
+                        ResumeJournal.Delete(point.File);
+                    }
                     BackupCheck.Delete(path);
                 }
             }
@@ -5389,9 +5450,25 @@ namespace DriveCloner
 
         private static void RestoreImageWork(Job job, string path, DiskInfo dst, bool verify)
         {
+            RestoreImageWork(job, path, dst, verify, null, null);
+        }
+
+        // resume/resumeFile: continue a restore of this image onto this drive that stopped part-way (see Resume.cs).
+        private static void RestoreImageWork(Job job, string path, DiskInfo dst, bool verify, ResumeJournal resume, string resumeFile)
+        {
             job.Begin("Checking the image and the drive", 0);
             CheckUnchanged(dst, "destination");
-            using (FileIO input = new FileIO(path, false))
+            ResumePoint point = new ResumePoint();
+            point.File = resumeFile ?? ResumeJournal.RestorePath(path);
+            point.Fallback = ResumeJournal.RestoreFallbackPath(path);
+            point.Journal = new ResumeJournal();
+            point.Journal.Kind = "restore";
+            point.Journal.DiskKey = ResumeJournal.KeyFor(dst);
+            try { point.Journal.ImageStamp = ResumeJournal.StampFor(path); } catch (Exception) { }
+            bool restored = false;
+            try
+            {
+            using (ResilientFile input = new ResilientFile(job, path, false, false))
             {
                 long length = BackupDataLength(path);
                 if (length < 0)
@@ -5402,7 +5479,29 @@ namespace DriveCloner
                     throw new IOException("This image does not fit the " + dst.SectorSize + "-byte sectors of the destination drive. Nothing was erased.");
                 PreflightDest(dst, length);
                 job.Log("Image: " + Util.Size(length) + ". The destination can be opened for writing and is big enough.");
-                Guarded(job, delegate { WriteDisk(job, input, length, dst, verify, false, "the image", null); });
+                point.Journal.Length = length;
+                if (resume != null && resume.Length == length)
+                {
+                    // The drive is erased again first (that only touches its partition tables), so the tail is re-copied too.
+                    long tailGuard = Math.Max((long)CopyEngine.Chunk, length - 8L * 1024 * 1024);
+                    point.StartAt = Math.Min(resume.Done, tailGuard);
+                    point.Journal.Hashes = resume.Hashes;
+                    job.Log("Continuing the unfinished restore from " + resume.Progress() + ".");
+                }
+                Guarded(job, delegate { WriteDisk(job, input, length, dst, verify, false, "the image", null, point); });
+                restored = true;
+                point.Finish();
+            }
+            }
+            finally
+            {
+                if (!restored)
+                {
+                    ResumeJournal kept = ResumeJournal.TryLoad(point.File);
+                    if (kept != null && kept.Done > 0)
+                        job.Log("Restore progress was saved (" + kept.Progress() + "). Restore the same image onto the same drive again to " +
+                                "continue from there instead of from zero.");
+                }
             }
 
             StringBuilder sum = new StringBuilder("The image was restored onto disk " + dst.Number + ".");
@@ -6959,16 +7058,36 @@ namespace DriveCloner
                 }
                 catch (Exception) { }
             }
+            ResumeJournal resume = null;
             if (File.Exists(path))
             {
-                if (MessageBox.Show(this, Path.GetFileName(path) + " already exists and will be replaced.", "DriveCloner",
+                ResumeJournal j0 = ResumeJournal.TryLoad(ResumeJournal.BackupPath(path));
+                if (j0 != null && j0.Kind == "backup" && j0.Done > 0 && !j0.Live && j0.DiskKey == ResumeJournal.KeyFor(src))
+                {
+                    DialogResult a = MessageBox.Show(this, Path.GetFileName(path) + " is an UNFINISHED backup of this drive, stopped at " +
+                        j0.Progress() + ".\r\n\r\n" +
+                        "Yes - CONTINUE from there (only the rest is read and saved).\r\n" +
+                        "No - start over and replace it.\r\n\r\n" +
+                        "Continue only if this drive was not used (started, written to) since then.",
+                        "DriveCloner - continue the backup?", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                    if (a == DialogResult.Cancel) return;
+                    if (a == DialogResult.Yes) resume = j0;
+                }
+                else if (MessageBox.Show(this, Path.GetFileName(path) + " already exists and will be replaced.", "DriveCloner",
                     MessageBoxButtons.OKCancel, MessageBoxIcon.Question) != DialogResult.OK) return;
             }
-            StartOp(delegate(Job j) { SaveImageWork(j, src, path, verify, skipBad); });
+            StartOp(delegate(Job j) { SaveImageWork(j, src, path, verify, skipBad, resume); });
         }
 
         private void StartRestoreImage(DiskInfo dst, string path, bool verify)
         {
+            ResumeJournal unfinished = ResumeJournal.TryLoad(ResumeJournal.BackupPath(path));
+            if (unfinished != null && unfinished.Kind == "backup")
+            {
+                Info("This backup was never finished (it stopped at " + unfinished.Progress() + "), so it cannot be restored.\r\n\r\n" +
+                     "Run the same backup again on the \"Back up a drive\" tab to finish it first.");
+                return;
+            }
             long length = BackupDataLength(path);
             if (Vhd.IsVhdName(path) && length < 0)
             {
@@ -7003,12 +7122,25 @@ namespace DriveCloner
                 "IMAGE:  " + path + "  (" + Util.Size(length) + ")\r\n\r\n" +
                 "TO:        " + dst + "\r\n\r\n" +
                 "Everything on the TO drive will be permanently erased and replaced by the contents of the image.";
+            string resumeFile;
+            ResumeJournal resume = ResumePoint.FindRestore(path, dst, out resumeFile);
+            if (resume != null)
+            {
+                DialogResult a = MessageBox.Show(this, "A restore of this image onto this drive stopped at " + resume.Progress() + ".\r\n\r\n" +
+                    "Yes - CONTINUE from there.\r\n" +
+                    "No - start the restore over from the beginning.",
+                    "DriveCloner - continue the restore?", MessageBoxButtons.YesNoCancel, MessageBoxIcon.Question);
+                if (a == DialogResult.Cancel) return;
+                if (a == DialogResult.No) { ResumeJournal.Delete(resumeFile); resume = null; resumeFile = null; }
+                else details += "\r\n\r\nThe unfinished restore continues from " + resume.Progress() + ".";
+            }
             if (!DiskGate.Confirm(this, dst, "Disk " + dst.Number + " will be completely erased.", details, path)) return;
             StartOp(delegate(Job j)
             {
                 j.Note("Source", path);
                 j.Note("Target", "Disk " + dst.Number + " - " + dst.Name + " - SN " + dst.Serial + " - " + Util.Size(dst.Size));
-                RestoreImageWork(j, path, dst, verify);
+                if (resume != null) j.Note("Resumed", resume.Progress());
+                RestoreImageWork(j, path, dst, verify, resume, resumeFile);
             });
         }
 
