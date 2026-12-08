@@ -23,6 +23,8 @@ StartMpin_CheckBox="Pin To StartMenu",1,3,10,64,170,18,True,"__Pin DriveCloner t
 AutoRun_CheckBox="Open DriveCloner at startup",1,3,10,82,180,18,True,"__Start DriveCloner when the desktop appears"
 StartMenuFolder_TextBox="Start Menu Folder:",1,0,10,118,170,18,Backup,"__Start Menu folder"
 NetDrivers_CheckBox="Add the bundled network drivers (net-drivers)",1,3,210,10,330,18,True,"__Copies DriveCloner\net-drivers so the app can load them"
+ToolsMenu_CheckBox="Strelec-style tools menu in Start",1,3,210,64,330,18,True,"__At boot, DriveCloner fills Start with category folders (Backup & Restore, Disk Tools, ...) for its own features and the tools it finds"
+ExtraTools_CheckBox="Copy extra-tools and tools-menu.txt",1,3,210,82,330,18,True,"__Copies DriveCloner\extra-tools and DriveCloner\tools-menu.txt (your own free tools) next to DriveCloner.exe"
 Info_TextLabel="Files come from the DriveCloner folder next to this script.",1,1,210,40,330,18,8,Normal
 
 [Variables]
@@ -47,8 +49,11 @@ If,ExistFile,%Source%\smartctl.exe,FileCopy,%Source%\smartctl.exe,%Target_Prog%\
 If,ExistFile,%Source%\drivedb.h,FileCopy,%Source%\drivedb.h,%Target_Prog%\%ProgramFolder%
 If,ExistFile,%Source%\smartctl-NOTICE.txt,FileCopy,%Source%\smartctl-NOTICE.txt,%Target_Prog%\%ProgramFolder%
 If,%NetDrivers_CheckBox%,Equal,True,If,ExistDir,%Source%\net-drivers,DirCopy,%Source%\net-drivers,%Target_Prog%\%ProgramFolder%
+If,%ExtraTools_CheckBox%,Equal,True,If,ExistDir,%Source%\extra-tools,DirCopy,%Source%\extra-tools,%Target_Prog%\%ProgramFolder%
+If,%ExtraTools_CheckBox%,Equal,True,If,ExistFile,%Source%\tools-menu.txt,FileCopy,%Source%\tools-menu.txt,%Target_Prog%\%ProgramFolder%
 //--
 Run,%ScriptFile%,Add_Shortcuts
+If,%ToolsMenu_CheckBox%,Equal,True,Run,%ScriptFile%,Add_ToolsMenu
 If,%AutoRun_CheckBox%,Equal,True,Run,%ScriptFile%,Add_AutoRun
 
 [Add_Shortcuts]
@@ -60,4 +65,10 @@ If,%TaskBpin_CheckBox%,Equal,True,AddPin,TaskBar
 [Add_AutoRun]
 RegHiveLoad,Tmp_Default,%RegDefault%
 RegWrite,HKLM,0x1,Tmp_Default\Software\Microsoft\Windows\CurrentVersion\RunOnce,DriveCloner,"#$q%PE_Programs%\%ProgramFolder%\%ProgramExe%#$q"
+RegHiveUnLoad,Tmp_Default
+
+[Add_ToolsMenu]
+// DriveCloner.exe /startmenu writes Start > <Category> > <Tool> shortcuts, then exits (no window).
+RegHiveLoad,Tmp_Default,%RegDefault%
+RegWrite,HKLM,0x1,Tmp_Default\Software\Microsoft\Windows\CurrentVersion\RunOnce,DriveClonerMenu,"#$q%PE_Programs%\%ProgramFolder%\%ProgramExe%#$q /startmenu"
 RegHiveUnLoad,Tmp_Default

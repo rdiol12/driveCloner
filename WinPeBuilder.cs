@@ -187,6 +187,9 @@ namespace DriveCloner
             // restic.exe (encrypted vault backups) when it sits next to DriveCloner.exe, so vaults work offline on the USB.
             string restic = Path.Combine(Path.GetDirectoryName(appExe) ?? ".", Restic.ExeName);
             if (File.Exists(restic)) File.Copy(restic, Path.Combine(appDir, Restic.ExeName), true);
+            // bootsect.exe (ADK) so "Repair Windows startup" can rewrite the MBR boot code of Legacy disks.
+            string bootsect = Path.Combine(DT, @"amd64\BCDBoot\bootsect.exe");
+            if (File.Exists(bootsect)) File.Copy(bootsect, Path.Combine(appDir, "bootsect.exe"), true);
             SmartCtl.CopyInto(job, appDir);   // disk health checks (smartmontools, GPL - its notice goes along)
 
             string startnet = Path.Combine(mnt, @"Windows\System32\startnet.cmd");

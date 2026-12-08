@@ -26,11 +26,15 @@ namespace DriveCloner
         public string ComputerName = "*";      // "*" = random; or a pattern like ProvisionOptions.NamePattern
         public bool UseDeploymentSettings;     // answer setup with Provisioning.Current (account, language, domain...)
         public bool RemoveBlockingApps;        // remove Store apps installed for one user only (the usual Sysprep blocker)
+        public bool ForImaging;                // shut down after generalizing, so the USB can capture a .wim (no setup run)
     }
 
     internal static class NewSid
     {
         private const string ScriptName = "DriveCloner-NewSid.cmd", AnswerName = "DriveCloner-NewSid.xml";
+
+        // Left by "Generalize for imaging" until Sysprep has run; the rescue USB looks for it to offer the capture.
+        public const string ImagingFlag = @"Windows\Setup\Scripts\DriveCloner-GeneralizeForImaging.flag";
 
         public static bool IsRunningWindows(string root)
         {
@@ -80,7 +84,8 @@ namespace DriveCloner
                 };
             }
             else p = new ProvisionOptions { SkipOobe = false };
-            p.NamePattern = string.IsNullOrEmpty(o.ComputerName) ? "*" : o.ComputerName;
+            // An image is deployed to many PCs: a fixed name in its answer file would give them all the same name.
+            p.NamePattern = o.ForImaging || string.IsNullOrEmpty(o.ComputerName) ? "*" : o.ComputerName;
             string xml = Provisioning.BuildUnattend(p, arch, Provisioning.ResolveName(p));
             string comp = "processorArchitecture=\"" + arch + "\" publicKeyToken=\"31bf3856ad364e35\" language=\"neutral\" versionScope=\"nonSxS\" " +
                           "xmlns:wcm=\"http://schemas.microsoft.com/WMIConfig/2002/State\"";
@@ -122,14 +127,16 @@ namespace DriveCloner
                          "Get-AppxPackage -AllUsers | Where-Object { -not $_.IsFramework -and $_.SignatureKind -ne 'System' -and -not $_.NonRemovable -and ($prov -notcontains $_.Name) } | " +
                          "ForEach-Object { 'removing ' + $_.Name; Remove-AppxPackage -Package $_.PackageFullName -AllUsers }\" >>\"%LOG%\" 2>&1\r\n");
             }
-            s.Append("\"%WINDIR%\\System32\\Sysprep\\sysprep.exe\" /generalize /oobe /reboot /quiet /unattend:\"%WINDIR%\\Setup\\Scripts\\" + AnswerName + "\"\r\n");
+            s.Append("\"%WINDIR%\\System32\\Sysprep\\sysprep.exe\" /generalize /oobe " + (o.ForImaging ? "/shutdown" : "/reboot") +
+                     " /quiet /unattend:\"%WINDIR%\\Setup\\Scripts\\" + AnswerName + "\"\r\n");
             s.Append("set RC=%ERRORLEVEL%\r\n");
             s.Append(">>\"%LOG%\" echo sysprep exit code %RC%\r\n");
-            s.Append("rem Sysprep restarts the PC when it works. Still here = it failed; Windows starts normally, with the old SID.\r\n");
+            s.Append("rem Sysprep restarts / shuts down the PC when it works. Still here = it failed; Windows starts normally, with the old SID.\r\n");
             s.Append("ping -n 6 127.0.0.1 >nul\r\n");
             s.Append("if exist \"%WINDIR%\\System32\\Sysprep\\Panther\\setuperr.log\" type \"%WINDIR%\\System32\\Sysprep\\Panther\\setuperr.log\" >>\"%LOG%\"\r\n");
             s.Append("> \"%SystemDrive%\\DriveCloner-NewSid-FAILED.txt\" echo Giving this PC a new SID did not work (Sysprep exit %RC%). Details: %LOG%\r\n");
             s.Append(">>\"%SystemDrive%\\DriveCloner-NewSid-FAILED.txt\" echo The usual cause is a Store app installed for one user only: run New SID again with \"remove the Store apps that block Sysprep\" ticked.\r\n");
+            if (o.ForImaging) s.Append("del /f /q \"%SystemRoot%\\Setup\\Scripts\\DriveCloner-GeneralizeForImaging.flag\" >nul 2>&1\r\n");
             s.Append("exit /b 0\r\n");
             return s.ToString();
         }
@@ -141,7 +148,31 @@ namespace DriveCloner
             File.WriteAllText(Path.Combine(dir, AnswerName), Answer(o, Arch(root)), new UTF8Encoding(false));
             File.WriteAllText(Path.Combine(dir, ScriptName), Script(o, offline), Encoding.ASCII);
             try { File.Delete(Path.Combine(root, "DriveCloner-NewSid-FAILED.txt")); } catch (Exception) { }
+            string flag = Path.Combine(root, ImagingFlag);
+            if (o.ForImaging) File.WriteAllText(flag, "Generalize for imaging, set " + DateTime.Now.ToString("s") + "\r\n");
+            else try { File.Delete(flag); } catch (Exception) { }
             job.Log("Wrote " + Path.Combine(dir, ScriptName) + " and the answer file " + AnswerName + ".");
+        }
+
+        // Windows volumes that were generalized for imaging and are now ready to capture (flag present, and the
+        // registry confirms Sysprep generalized them). Reads registries: call off the UI thread.
+        public static List<string> ReadyToCapture()
+        {
+            List<string> roots = new List<string>();
+            string self = Path.GetPathRoot(Environment.SystemDirectory);
+            foreach (DriveInfo d in DriveInfo.GetDrives())
+            {
+                try
+                {
+                    if (d.DriveType != DriveType.Fixed || !d.IsReady) continue;
+                    string root = d.RootDirectory.FullName;
+                    if (string.Equals(root, self, StringComparison.OrdinalIgnoreCase) || !File.Exists(Path.Combine(root, ImagingFlag))) continue;
+                    OfflineLogin.SysprepInfo si = OfflineLogin.ReadSysprep(null, Path.Combine(root, @"Windows\System32\config\SOFTWARE"), null, false);
+                    if (si.Read && si.Sysprepped) roots.Add(root);
+                }
+                catch (Exception) { }
+            }
+            return roots;
         }
 
         // Offline target: the new SID is made on its next start.
@@ -192,9 +223,12 @@ namespace DriveCloner
         private readonly FluentButton ok = new FluentButton();
         public NewSidOptions Options = new NewSidOptions();
 
-        public NewSidForm(string root, bool runningWindows)
+        public NewSidForm(string root, bool runningWindows) : this(root, runningWindows, false) { }
+
+        public NewSidForm(string root, bool runningWindows, bool forImaging)
         {
-            Text = "New SID for the Windows on " + root;
+            Options.ForImaging = forImaging;
+            Text = (forImaging ? "Generalize for imaging: " : "New SID for ") + "the Windows on " + root;
             Font = new Font("Segoe UI", Ui.Pt(9f));
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
@@ -206,11 +240,17 @@ namespace DriveCloner
                         "(since the 2025 updates, PCs with the same SID cannot sign in to each other).\r\n\r\n" +
                         "It uses Microsoft's Sysprep /generalize. Programs, files and local accounts are kept. The PC leaves any domain, " +
                         (runningWindows ? "restarts NOW, " : "and on its NEXT start ") + "runs a short Windows setup (a few minutes) before the sign-in screen.";
+            if (forImaging)
+                what.Text = "Prepares this Windows to be captured as an image for other PCs (Sysprep /generalize).\r\n\r\n" +
+                            (runningWindows ? "It runs NOW and the PC shuts down. " : "On its NEXT start it runs Sysprep and the PC shuts down by itself. ") +
+                            "Then boot the DriveCloner USB: it offers to capture that Windows into a .wim on a network share or USB stick. " +
+                            "Don't start that Windows in between, or it runs its first-time setup.";
             what.SetBounds(14, 12, 492, 110);
 
             Label l1 = new Label(); l1.Text = "New computer name:"; l1.SetBounds(14, 132, 130, 20);
             txtName.Text = "*"; txtName.SetBounds(150, 129, 150, 23);
             Label l1b = new Label(); l1b.Text = "* = random name"; l1b.ForeColor = Theme.Sub; l1b.SetBounds(308, 132, 200, 20);
+            if (forImaging) { txtName.Enabled = false; l1b.Text = "random on every PC the image goes to"; }
 
             chkDeploy.Text = "Fill in Windows setup from the Deployment settings (account, language, domain)";
             chkDeploy.SetBounds(14, 164, 492, 22);
@@ -224,11 +264,13 @@ namespace DriveCloner
             l3.Text = "Only tick this if a first try failed (DriveCloner-NewSid-FAILED.txt on the Windows drive). Those apps can be reinstalled from the Store.";
             l3.ForeColor = Theme.Sub; l3.SetBounds(32, 236, 474, 34);
 
-            chkSure.Text = "I understand: this PC goes through Windows setup again and leaves its domain.";
+            chkSure.Text = forImaging ? "I understand: this Windows is generalized and leaves its domain."
+                                      : "I understand: this PC goes through Windows setup again and leaves its domain.";
             chkSure.SetBounds(14, 290, 492, 22);
             chkSure.CheckedChanged += delegate { ok.Enabled = chkSure.Checked; };
 
-            ok.Text = runningWindows ? "Give new SID and restart" : "Give new SID on next start";
+            ok.Text = forImaging ? (runningWindows ? "Generalize and shut down" : "Generalize on next start")
+                                 : runningWindows ? "Give new SID and restart" : "Give new SID on next start";
             ok.Primary = true; ok.Enabled = false; ok.DialogResult = DialogResult.OK; ok.SetBounds(236, 352, 196, 32);
             Button cancel = new FluentButton(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(440, 352, 66, 32);
             ok.Click += delegate
