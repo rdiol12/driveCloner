@@ -86,6 +86,15 @@ unlicensed is shipped.
    tick those if you own a licence.
 6. Press **Build**, then copy the ISO onto your Ventoy USB.
 
+**Tools menu.** At boot, `DriveCloner.exe /startmenu` fills Start with category folders (Backup & Restore,
+Disk Tools, Passwords & Accounts, Network & Remote, Boot & Recovery, Drivers, Utilities) holding DriveCloner's
+own features and every free tool it finds. The app has the same list on its **All tools** page (on full
+Windows too). Add your own tools by putting them in `extra-tools\<Category>\` or listing them in
+`tools-menu.txt` next to `DriveCloner.exe` (`Category | Name | program | arguments | hint`).
+
+**Generalize for imaging** (All tools > Backup & Restore) runs Sysprep on a Windows and shuts it down. Boot
+the USB again and DriveCloner offers to capture it into a `.wim` on a USB stick or network share.
+
 The plain ADK rescue ISO (above) still works and stays the quick option.
 ### ARM laptops (experimental)
 
@@ -186,6 +195,17 @@ encrypted (SSH is). Not added to ARM64 images built without x64 emulation.
 
 Boot USB > **Network boot (PXE)...** starts other PCs on the same network from the rescue ISO with no USB stick. Pick the ISO (ours or a Win10XPE build), press Start, then pick network/PXE boot in the other PC's boot menu. This PC only answers PCs that ask to network boot (proxyDHCP, like pixiecore and dnsmasq's proxy mode), and the router keeps handing out addresses. The boot itself uses [iPXE](https://ipxe.org)'s Microsoft-signed build and [wimboot](https://ipxe.org/wimboot), downloaded the first time, so it works on UEFI with Secure Boot on and on legacy BIOS. It needs a normal Windows PC as the server, a cable on the PC that boots, and the window kept open.
 
+## New machine SID (without Sysprep)
+
+**Recovery & Accounts > New Machine SID...** gives a cloned Windows its own machine SID while it is not
+running (boot the rescue USB). Since the 2025 updates, PCs with the same SID can't sign in to each other.
+It works like the old NewSID: the SID is rewritten in the registry (SAM, SECURITY, SYSTEM, SOFTWARE, every
+user's hives, keys named after the SID) and in the permissions of every file, so programs, accounts, the
+computer name and the domain stay as they are. Not supported by Microsoft. Each user loses saved passwords
+(Credential Manager, browser logins, EFS) and the Windows Hello PIN. The registry is copied to
+`DriveCloner-SidBackup` on that drive first, and the dialog offers **Undo**. A Windows that is hibernated
+or was shut down with Fast Startup is refused.
+
 ## Restoring single files and folders
 
 On the *Restore a backup* page pick the backup and press **Restore files...**. The backup is opened
@@ -213,7 +233,39 @@ that is already on a drive. It uses Windows' own tools, in the rescue USB and in
 `DriverPacks` is looked for next to `DriveCloner.exe`, next to the image, and in the root of every
 drive. *Tools → Save this PC's drivers as a driver pack* fills it from a running PC.
 
+## Repairing Windows startup
+
+**Tools → Repair Windows startup** (best from the rescue USB) finds every Windows on every drive,
+checks each disk's EFI or active partition and boot menu, and shows the exact steps before it runs.
+It uses Windows' own tools: `chkdsk /f`, `diskpart` (re-format a damaged EFI partition, or re-create
+a missing one in free space or 300 MB shrunk off Windows, only after you tick a box), `bcdboot` for
+every Windows found (the chosen one becomes the default), `bootsect /nt60 /mbr` on Legacy disks, and
+optionally DISM `/RevertPendingActions` and offline `sfc`. The old boot menu is saved first to
+`DriveCloner-BootBackup` on the Windows drive. The rescue USB build adds the ADK's `bootsect.exe`.
+
 ---
+
+## Partition manager
+
+Tools > **Partition manager** shows every drive's partitions as a map and a list, and can create, format, resize (shrink / grow), re-letter and delete partitions, erase or initialize a disk, and switch a disk between MBR and GPT. Windows' own `diskpart` does every change, each only after you confirm it (deleting, formatting and erasing ask you to type a word). The disk is read again just before a change and nothing happens if it was swapped. Partitions of the running Windows and the drive DriveCloner runs from can't be deleted or formatted. MBR to GPT keeping the files uses `mbr2gpt` (disks with Windows on them only); any other conversion erases the disk, because Windows has no tool that keeps the data.
+## RAM test
+
+Boot USB > **RAM test...** puts [MemTest86+](https://memtest.org/) (free, GPL v2) on the Ventoy boot USB as an ISO, after checking it against memtest.org's SHA-256 list. Boot any PC from the USB and pick it from the menu. It works in UEFI and Legacy mode, though you may need to turn Secure Boot off for the test. On a normal Windows the same window starts Windows Memory Diagnostic (`mdsched`) and shows its last result.
+## BitLocker drives
+
+*Tools → Unlock BitLocker drives* lists every BitLocker drive (with the **Key ID** to look up the
+right recovery key) and unlocks it with its 48-digit recovery key, its password, or its `.BEK` key
+file. Nothing gets around the encryption: without one of those the drive stays locked. A drive stays
+unlocked until the PC restarts. Before a backup or a drive copy reads a disk with a locked drive on it,
+DriveCloner offers to unlock it (file-level backups need it; exact copies work either way).
+
+It uses Windows' own BitLocker WMI provider. On the rescue USB that needs the `WinPE-SecureStartup`
+package, which *Build rescue ISO* and `build-winpe.cmd` add when the ADK has it.
+
+---
+## Virus scan
+
+Tools > **Scan a drive for viruses...** checks a Windows drive while that Windows is not running, so its malware cannot hide or stop the scan. It uses [ClamAV](https://www.clamav.net) (free, GPL; works on the rescue USB) or, on a normal Windows, that PC's own Microsoft Defender. The first time, **Download** fetches ClamAV and its definitions (about 500 MB) into a `DriveCloner-tools` folder on the drive you pick: pick the USB stick and the rescue USB finds it too. Nothing is deleted: found files are listed, and only the ones you tick are moved to `\DriveCloner-Quarantine` on that drive, with a list of where each came from.
 
 ## Backups
 
@@ -272,6 +324,23 @@ batch file use `start /wait "" DriveCloner.exe /backup ...` so the script waits 
 
 ---
 
+## Speed test
+
+Tools > **Speed test...** measures a drive and the processor with proven free tools: Microsoft [DiskSpd](https://github.com/microsoft/diskspd) (the engine behind CrystalDiskMark) for sequential and 4 KB random read/write, and 7-Zip's built-in benchmark for one core and all cores (in MIPS, comparable with 7-Zip's published results). A drive letter is tested with a 1 GB file that is deleted afterwards; a whole disk is tested read-only, so nothing is written to a drive you want to recover data from. Both tools are downloaded the first time into a `DriveCloner-tools` folder and work on the rescue USB too.
+
+## Disk health
+
+*Tools → Disk health* shows what a drive reports about itself (SMART): a Good / Caution / Bad verdict,
+temperature, hours powered on, SSD life left, and the sector and error counters that predict a dying
+drive. Before a drive copy or a backup the same check runs on the drives involved. A failing source
+gets a warning and the "keep going past unreadable sectors" option. *Surface scan* reads every sector
+(it writes nothing) and lists the unreadable ones.
+
+It uses `smartctl` from [smartmontools](https://www.smartmontools.org) (GPL-2.0). When it is not next to
+`DriveCloner.exe`, the official 7.5 installer is downloaded once, checked against its SHA-256, and only
+`smartctl.exe` + `drivedb.h` are unpacked. The rescue USB builders copy them along with a notice that
+says where the source is. Without smartctl, Windows' own storage health is used, with fewer details.
+
 ## Releases
 
 Every merge to `main` triggers a GitHub Actions workflow
@@ -307,4 +376,6 @@ Restore tab). DISM ships with both full Windows and WinPE, so this works the sam
 | `build-winpe.cmd` | Builds the WinPE rescue ISO from the command line. |
 | `pe-builder/Win10XPE/` | DriveCloner plugin + installer for a Win10XPE (real Explorer) rescue USB. |
 | `app.manifest`, `app.ico` | Application manifest and icon. |
+| `PartitionManager.cs`, `PartitionManagerForm.cs` | Partition manager: disk layout from Storage WMI, changes through diskpart. |
+| `MemTest.cs` | RAM test: MemTest86+ on the boot USB, Windows Memory Diagnostic. |
 | `Vault.cs`, `MainFormVault.cs` | Encrypted vault backups/restores through restic. |

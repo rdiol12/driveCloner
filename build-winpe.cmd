@@ -101,6 +101,15 @@ for %%P in (WMI NetFx Scripting PowerShell StorageWMI DismCmdlets) do (
     if exist "%OCS%\en-us\WinPE-%%P_en-us.cab" dism /Image:"%MNT%" /Add-Package /PackagePath:"%OCS%\en-us\WinPE-%%P_en-us.cab"
 )
 
+rem --- optional: BitLocker support (unlocking an encrypted drive with its key / password); skipped when missing ---
+for %%P in (EnhancedStorage SecureStartup) do (
+    if exist "%OCS%\WinPE-%%P.cab" (
+        echo Adding WinPE-%%P ^(BitLocker support^) ...
+        dism /Image:"%MNT%" /Add-Package /PackagePath:"%OCS%\WinPE-%%P.cab"
+        if exist "%OCS%\en-us\WinPE-%%P_en-us.cab" dism /Image:"%MNT%" /Add-Package /PackagePath:"%OCS%\en-us\WinPE-%%P_en-us.cab"
+    )
+)
+
 rem --- ARM64 only: x64 emulation, so x64 programs (and x64 parts of .NET / PowerShell) can run in ARM64 WinPE.
 rem  The component exists only in newer ADKs (Microsoft added it in early 2025).
 if "%ARCH%"=="arm64" (
@@ -125,6 +134,10 @@ if not exist "%MNT%\DriveCloner" mkdir "%MNT%\DriveCloner"
 copy /y "%APP%" "%MNT%\DriveCloner\" >nul
 rem  restic.exe (encrypted vault backups), when it is next to this script, so vaults work offline on the USB.
 if exist "%HERE%restic.exe" copy /y "%HERE%restic.exe" "%MNT%\DriveCloner\" >nul
+rem  bootsect.exe (ADK) so "Repair Windows startup" can rewrite the MBR boot code of Legacy disks.
+if exist "%DT%\%ARCH%\BCDBoot\bootsect.exe" copy /y "%DT%\%ARCH%\BCDBoot\bootsect.exe" "%MNT%\DriveCloner\" >nul
+rem  smartctl.exe + drivedb.h (disk health, smartmontools GPL-2.0) when they are next to this script.
+for %%F in (smartctl.exe drivedb.h smartctl-NOTICE.txt) do if exist "%HERE%%%F" copy /y "%HERE%%%F" "%MNT%\DriveCloner\" >nul
 
 > "%MNT%\Windows\System32\startnet.cmd" echo wpeinit
 >> "%MNT%\Windows\System32\startnet.cmd" echo start "DriveCloner" /wait "%%SystemDrive%%\DriveCloner\DriveCloner.exe"

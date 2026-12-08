@@ -336,51 +336,6 @@ namespace DriveCloner
         }
     }
 
-    // Asks for a locked drive and its 48-digit BitLocker recovery key.
-    internal sealed class BitLockerForm : Form
-    {
-        private readonly ComboBox cb = new FluentCombo();
-        private readonly TextBox key = new TextBox();
-        public char Letter;
-        public string Key;
-
-        public BitLockerForm()
-        {
-            Text = "Unlock a BitLocker drive";
-            Font = new Font("Segoe UI", Ui.Pt(9f));
-            FormBorderStyle = FormBorderStyle.FixedDialog;
-            MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
-            StartPosition = FormStartPosition.CenterParent;
-            ClientSize = new Size(520, 170);
-            Label l1 = new Label(); l1.Text = "Locked drive:"; l1.SetBounds(14, 17, 110, 18);
-            cb.DropDownStyle = ComboBoxStyle.DropDown; cb.SetBounds(130, 14, 80, 24);
-            foreach (DriveInfo di in DriveInfo.GetDrives())
-            {
-                try { if (di.DriveType == DriveType.Fixed && !di.IsReady) cb.Items.Add(di.Name.Substring(0, 2)); } catch (Exception) { }
-            }
-            if (cb.Items.Count > 0) cb.SelectedIndex = 0;
-            Label l2 = new Label(); l2.Text = "Recovery key:"; l2.SetBounds(14, 53, 110, 18);
-            key.SetBounds(130, 50, 376, 23);
-            Label hint = new Label();
-            hint.Text = "The 48-digit key (8 groups of 6 digits). For a Microsoft account: account.microsoft.com/devices/recoverykey; " +
-                        "for a school / work PC ask whoever manages Entra ID / Active Directory. The key is not logged or saved.";
-            hint.ForeColor = Theme.Sub; hint.SetBounds(130, 78, 376, 48);
-            Button ok = new FluentButton(); ok.Text = "Unlock"; ok.SetBounds(326, 130, 86, 30);
-            Button cancel = new FluentButton(); cancel.Text = "Cancel"; cancel.DialogResult = DialogResult.Cancel; cancel.SetBounds(420, 130, 86, 30);
-            ok.Click += delegate
-            {
-                string t = cb.Text.Trim();
-                if (t.Length == 0 || !char.IsLetter(t[0])) { MessageBox.Show(this, "Type the drive letter, e.g. C:", "DriveCloner"); return; }
-                Letter = char.ToUpperInvariant(t[0]);
-                Key = key.Text;
-                DialogResult = DialogResult.OK;
-            };
-            Controls.AddRange(new Control[] { l1, cb, l2, key, hint, ok, cancel });
-            AcceptButton = ok; CancelButton = cancel;
-            Ui.Fit(this);
-        }
-    }
-
     // Image library: every .wim in a folder (a share, the IMAGES partition...) with what is inside it and a free-text
     // note per image (kept next to it as <name>.wim.notes.txt), so "which image is the current one" has an answer.
     internal sealed class ImageLibraryForm : Form
