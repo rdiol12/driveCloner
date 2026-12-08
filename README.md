@@ -65,6 +65,28 @@ silently the first time (a couple of GB) and reused afterwards. ~8 GB free is re
 Then copy `DriveClonerPE.iso` onto your Ventoy drive and boot it — DriveCloner starts automatically
 (close it to drop to a command prompt).
 
+### Windows-desktop rescue USB (Win10XPE)
+
+For a rescue USB that looks and works like a small Windows (real Explorer, taskbar, Start menu,
+Wi-Fi, sound, browser and your tools, in the spirit of Sergei Strelec's WinPE), build it with
+**[Win10XPE](https://win10xpe.sourceforge.io)** and add DriveCloner as a plugin. Win10XPE is a free,
+long-running PE builder that supports Windows 11; it builds from **your own** Windows ISO, so nothing
+unlicensed is shipped.
+
+1. Download Win10XPE and unpack it (e.g. `C:\Win10XPE`). For extra tools also unpack the
+   **Win10XPE Addon** pack into it.
+2. Run `pe-builder\Win10XPE\install-plugin.cmd "C:\Win10XPE"`. It copies the plugin
+   (`DriveCloner_XPE.Script`), `DriveCloner.exe` and `net-drivers` into `Projects\Win10XPE\Apps\Backup`.
+3. Open `Win10XPE.exe`, point **Source** at a mounted Windows 11 ISO.
+4. Tick **Apps > Backup > DriveCloner** (desktop icon, Start, taskbar pin, opens at startup; it adds
+   .NET by itself) and **Components > MS PowerShell** (from the Addon pack; DriveCloner needs it).
+5. Recommended free plugins from the Addon pack: **Snappy Driver Installer** (driver packs for
+   almost any PC), **TestDisk** (lost partitions / PhotoRec), **Notepad++**, **WinDirStat**, **HxD**,
+   **Process Explorer**, **BGInfo**. The Addon pack also has plugins for commercial programs; only
+   tick those if you own a licence.
+6. Press **Build**, then copy the ISO onto your Ventoy USB.
+
+The plain ADK rescue ISO (above) still works and stays the quick option.
 ### ARM laptops (experimental)
 
 Windows-on-ARM laptops (Snapdragon HP, Lenovo, Surface ...) cannot boot the normal x64 rescue image.
@@ -241,5 +263,6 @@ Restore tab). DISM ships with both full Windows and WinPE, so this works the sam
 | `ImageHiveReader.cs`, `HiveHashExtractor.cs`, `PasswordCracker.cs` | Offline registry-hive reading and local-account tools. |
 | `Build.cmd` | Builds `DriveCloner.exe` with the in-box .NET Framework compiler. |
 | `build-winpe.cmd` | Builds the WinPE rescue ISO from the command line. |
+| `pe-builder/Win10XPE/` | DriveCloner plugin + installer for a Win10XPE (real Explorer) rescue USB. |
 | `app.manifest`, `app.ico` | Application manifest and icon. |
 | `Vault.cs`, `MainFormVault.cs` | Encrypted vault backups/restores through restic. |
