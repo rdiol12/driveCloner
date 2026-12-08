@@ -332,6 +332,7 @@ namespace DriveCloner
                 NetMonitor.Start(this);     // live wired / Wi-Fi status for the network button and the Home page
                 AutoLoadDriversIfWinPe();   // in the rescue USB, borrow the booted machine's own drivers automatically
                 CheckBootMenuUpkeep();      // a stale / broken "DriveCloner Rescue" boot-menu entry on this PC?
+                NoteLockedDrives();         // BitLocker-locked drives: say so up front (BitLockerUnlock.cs)
             };
 
             Ui.Fit(this);
@@ -419,12 +420,16 @@ namespace DriveCloner
 
             Label lu = new Label();
             lu.Text = "Universal Restore: inject drivers into an already-restored/cloned Windows so it boots on DIFFERENT hardware " +
-                      "(fixes the \"INACCESSIBLE_BOOT_DEVICE\" blue screen after moving a system to another PC):";
+                      "(INACCESSIBLE_BOOT_DEVICE after a move) - or repair a Windows that no longer starts (boot menu, EFI partition, MBR):";
             lu.SetBounds(12, 210, 722, 36);
             Button btnUniversal = new FluentButton();
             btnUniversal.Text = "Make Windows bootable on new hardware...";
             btnUniversal.SetBounds(12, 250, 300, 30);
             btnUniversal.Click += delegate { InjectDriversIntoWindows(); };
+            Button btnBootRepair = new FluentButton();
+            btnBootRepair.Text = "Repair Windows startup...";
+            btnBootRepair.SetBounds(320, 250, 220, 30);
+            btnBootRepair.Click += delegate { StartBootRepair(); };
 
             Label sep3 = new Label(); sep3.BorderStyle = BorderStyle.Fixed3D; sep3.SetBounds(12, 296, 722, 2);
             sep3.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -501,15 +506,26 @@ namespace DriveCloner
             btnReports.SetBounds(270, 632, 120, 30);
             btnReports.Click += delegate { try { Process.Start("explorer.exe", "\"" + JobReport.Folder + "\""); } catch (Exception ex) { Info(ex.Message); } };
             Button btnUnlock = new FluentButton();
-            btnUnlock.Text = "Unlock a BitLocker drive...";
+            btnUnlock.Text = "Unlock BitLocker drives...";
             btnUnlock.SetBounds(398, 632, 200, 30);
             btnUnlock.Click += delegate { UnlockBitLocker(); };
-            Label padBottom = new Label(); padBottom.SetBounds(12, 664, 10, 10);
+
+            // ---- checking a PC: proven free tools, downloaded on demand ----
+            Label sep6 = new Label(); sep6.BorderStyle = BorderStyle.Fixed3D; sep6.SetBounds(12, 676, 722, 2);
+            sep6.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            Label lk = new Label();
+            lk.Text = "Check a PC: scan a Windows drive for viruses while it is not running (ClamAV, or this PC's Microsoft Defender).";
+            lk.SetBounds(12, 688, 722, 20);
+            Button btnVirus = new FluentButton();
+            btnVirus.Text = "Scan a drive for viruses...";
+            btnVirus.SetBounds(12, 712, 200, 30);
+            btnVirus.Click += delegate { using (AntivirusForm f = new AntivirusForm()) f.ShowDialog(this); };
+            Label padBottom = new Label(); padBottom.SetBounds(12, 744, 10, 10);
 
             page.AutoScroll = true;
-            page.Controls.AddRange(new Control[] { lc, btnCvConvert, sep, lv, btnVfCreate, btnVfVerify, sep2, lu, btnUniversal,
+            page.Controls.AddRange(new Control[] { lc, btnCvConvert, sep, lv, btnVfCreate, btnVfVerify, sep2, lu, btnUniversal, btnBootRepair,
                 sep3, lb, cboBootDisk, btnBootRefresh, btnToUefi, btnToLegacy, sep4, lw, btnWimToVhdx,
-                sep5, ld, btnDeploy, btnPack, btnLibrary, btnInventory, btnReports, btnUnlock, padBottom });
+                sep5, ld, btnDeploy, btnPack, btnLibrary, btnInventory, btnReports, btnUnlock, sep6, lk, btnVirus, padBottom });
             return page;
         }
 
@@ -3706,26 +3722,7 @@ namespace DriveCloner
         private void UnlockBitLocker()
         {
             if (job != null && !job.Finished) { Info("Another operation is still running."); return; }
-            if (!BitLocker.Available)
-            {
-                Info("BitLocker tools (manage-bde) are not available here.\r\n\r\nIn the rescue environment they are only present when the rescue ISO " +
-                     "was built with this version of DriveCloner - rebuild it with \"Build rescue ISO\".");
-                return;
-            }
-            char letter; string key;
-            using (BitLockerForm f = new BitLockerForm())
-            {
-                if (f.ShowDialog(this) != DialogResult.OK) return;
-                letter = f.Letter; key = f.Key;
-            }
-            StartOp(delegate(Job j)
-            {
-                j.ShowBytes = false;
-                j.Begin("Unlocking drive " + letter + ":", 0);
-                BitLocker.Unlock(j, letter, key);
-                j.Summary = "Drive " + letter + ": is unlocked until this PC restarts. Its files can now be backed up, and offline tools " +
-                            "(password reset, driver injection) can work on it.";
-            });
+            ShowBitLockerUnlock(null);
         }
 
         // Puts a "DriveCloner Rescue" entry into this PC's own Windows boot menu (see BootMenu). One-time setup, removable.
@@ -5098,6 +5095,7 @@ namespace DriveCloner
         {
             DiskInfo src, dst;
             if (!PickedPair(out src, out dst)) return;
+            if (!BitLockerGate(src, false)) return;
 
             string details =
                 "FROM:  " + src + "\r\n\r\n" +
@@ -5966,6 +5964,7 @@ namespace DriveCloner
             }
             try { path = Path.GetFullPath(path); }
             catch (Exception) { Info("That file name is not valid."); return; }
+            if (!BitLockerGate(disk, rbBkFiles.Checked || !img)) return;
             if (rbBkFiles.Checked)
             {
                 txtBkFile.Text = path;
@@ -5986,45 +5985,8 @@ namespace DriveCloner
             if (txtBkFile.Text.Trim() == bkSuggested) bkSuggested = path;
             txtBkFile.Text = path;
 
-            string locked = BitLockerLockedOn(disk);
-            if (locked.Length > 0)
-            {
-                string msg = img
-                    ? "A partition on this drive is BitLocker-LOCKED (" + locked + "). An exact image copies it as encrypted data - " +
-                      "it restores fine and you unlock it later with the key, but its files can't be read now.\r\n\r\nContinue?"
-                    : "A partition on this drive is BitLocker-LOCKED (" + locked + "). A WIM (file-level) backup CANNOT read a locked " +
-                      "volume - unlock it first (manage-bde -unlock " + locked + " -RecoveryPassword <key>), or use the exact-image mode.\r\n\r\nContinue anyway?";
-                if (MessageBox.Show(this, msg, "DriveCloner - BitLocker", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-            }
-
             if (img) StartSaveImage(disk, path, chkBkVerify.Checked, chkBkSkipBad.Checked);
             else StartCaptureWim(disk, path);
-        }
-
-        // Returns a comma list of BitLocker-LOCKED partition letters on the disk (best-effort; "" if none/unknown).
-        private string BitLockerLockedOn(DiskInfo disk)
-        {
-            string mbde = Path.Combine(Environment.SystemDirectory, "manage-bde.exe");
-            if (!File.Exists(mbde)) return "";
-            List<string> locked = new List<string>();
-            try
-            {
-                foreach (PartInfo p in disk.Parts)
-                {
-                    if (p.Letter == '\0') continue;
-                    StringBuilder o = new StringBuilder();
-                    Proc.Run(mbde, "-status " + p.Letter + ":", null, null, o);
-                    string s = o.ToString();
-                    int idx = s.IndexOf("Lock Status", StringComparison.OrdinalIgnoreCase);
-                    if (idx < 0) continue;
-                    int colon = s.IndexOf(':', idx);
-                    int nl = colon >= 0 ? s.IndexOf('\n', colon) : -1;
-                    string val = (colon >= 0 && nl > colon) ? s.Substring(colon + 1, nl - colon - 1).Trim() : "";
-                    if (val.Equals("Locked", StringComparison.OrdinalIgnoreCase)) locked.Add(p.Letter + ":");
-                }
-            }
-            catch (Exception) { }
-            return string.Join(", ", locked.ToArray());
         }
 
         private void StartCaptureWim(DiskInfo disk, string path)
