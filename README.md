@@ -88,6 +88,26 @@ If a rescue USB was built without Wi-Fi, the app says so plainly instead of fail
 
 ---
 
+## Backups
+
+### Resume after a failure
+
+Exact-copy backups (`.vhd` / `.img`) and their restores survive a dropped connection:
+
+- **Same run:** if the USB drive or network share holding the image drops out, the job pauses and waits (up to
+  30 minutes) for it to come back. Plug it back in or reconnect the network and it carries on from the last point
+  that was safely flushed (at most ~30 s of work is redone).
+- **Later run:** every ~30 s the copy saves a small resume file next to the image (`<image>.resume`, or
+  `<image>.restore-resume` for a restore). Start the same backup (same drive, same file) or the same restore (same
+  image, same drive) again and DriveCloner offers to continue from there. An unfinished backup is refused by Restore.
+- A backup taken from a running Windows (through a snapshot) always starts over, because a new snapshot would not
+  match the part saved earlier. "Just the files" backups already skip files copied before. `.wim` backups are made
+  by DISM, which cannot continue a half-written file; a failed *add to existing .wim* leaves the earlier images intact.
+
+Works the same in full Windows and in the rescue USB (plain Win32 file I/O, no extra tools).
+
+---
+
 ## Releases
 
 Every merge to `main` triggers a GitHub Actions workflow
@@ -106,6 +126,7 @@ Grab the latest build from the repo's **Releases** page.
 |------|---------|
 | `DriveCloner.cs` | Main application (UI, backup/restore/clone, WinPE builder, Wi-Fi, drivers). |
 | `ImagingHelpers.cs` | Disk imaging / capture / apply helpers. |
+| `Resume.cs` | Resume after failure: reconnect-and-continue file I/O and resume journals for image backups/restores. |
 | `ImageHiveReader.cs`, `HiveHashExtractor.cs`, `PasswordCracker.cs` | Offline registry-hive reading and local-account tools. |
 | `Build.cmd` | Builds `DriveCloner.exe` with the in-box .NET Framework compiler. |
 | `build-winpe.cmd` | Builds the WinPE rescue ISO from the command line. |

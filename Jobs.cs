@@ -161,6 +161,72 @@ namespace DriveCloner
             dst.Flush();
         }
 
+        // Like Copy, but can start part-way (resume) and keeps a checkpoint: every ~30 s / 1 GB the target is flushed and
+        // checkpoint(pos) is called (the caller saves its resume journal). If the target drops out and comes back
+        // (TargetReconnectedException from ResilientFile), the copy rewinds to the last checkpoint - anything written
+        // after it may not have reached the drive/share - and carries on.
+        public const long CheckpointBytes = 1024L * 1024 * 1024;
+        public const int CheckpointSeconds = 30;
+
+        public static void CopyResumable(Job job, IBlockIO src, IBlockIO dst, long length, long startAt, bool firstChunkLast,
+                                         bool skipBad, ulong[] hashes, bool skipZeroWrites, Action<long> checkpoint)
+        {
+            byte[] buffer = new byte[Chunk];
+            long start = firstChunkLast ? Math.Min((long)Chunk, length) : 0;
+            long pos = Math.Max(start, startAt - startAt % Chunk);
+            long saved = pos;
+            Stopwatch since = Stopwatch.StartNew();
+            job.SetDone(pos);
+
+            while (pos < length)
+            {
+                job.ThrowIfCancelled();
+                int n = (int)Math.Min((long)Chunk, length - pos);
+                try
+                {
+                    CopyOne(job, src, dst, pos, buffer, n, skipBad, hashes, skipZeroWrites);
+                    pos += n;
+                    if (pos >= length || pos - saved >= CheckpointBytes || since.Elapsed.TotalSeconds >= CheckpointSeconds)
+                    {
+                        dst.Flush();
+                        saved = pos;
+                        since.Reset();
+                        since.Start();
+                        if (checkpoint != null) checkpoint(pos);
+                    }
+                }
+                catch (TargetReconnectedException)
+                {
+                    job.Log("Going back to the last safely saved point (" + Util.Size(saved) + ") and continuing from there.");
+                    pos = saved;
+                    job.SetDone(pos);
+                }
+            }
+
+            if (start > 0)
+            {
+                while (true)
+                {
+                    job.ThrowIfCancelled();
+                    try
+                    {
+                        CopyOne(job, src, dst, 0, buffer, (int)start, skipBad, hashes, skipZeroWrites);
+                        dst.Flush();
+                        break;
+                    }
+                    catch (TargetReconnectedException) { }
+                }
+            }
+            else
+            {
+                while (true)
+                {
+                    try { dst.Flush(); break; }
+                    catch (TargetReconnectedException) { }
+                }
+            }
+        }
+
         private static void CopyOne(Job job, IBlockIO src, IBlockIO dst, long pos, byte[] buffer, int n, bool skipBad, ulong[] hashes, bool skipZeroWrites)
         {
             ReadChunk(job, src, pos, buffer, n, skipBad);
