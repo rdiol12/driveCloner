@@ -32,9 +32,9 @@ namespace DriveCloner
 
         public void ThemeChanged() { Invalidate(); }
 
-        private Font Bold { get { if (bold == null) bold = new Font(Font, FontStyle.Bold); return bold; } }
-        private Font Big { get { if (big == null) big = new Font(Font.FontFamily, Font.SizeInPoints + 2f, FontStyle.Bold); return big; } }
-        private Font Huge { get { if (huge == null) huge = new Font(Font.FontFamily, Font.SizeInPoints * 2.2f, FontStyle.Bold); return huge; } }
+        private Font Bold { get { if (bold == null) bold = Theme.Semibold(Font); return bold; } }
+        private Font Big { get { if (big == null) big = Theme.Semibold(Font, Font.SizeInPoints + 2f); return big; } }
+        private Font Huge { get { if (huge == null) huge = Theme.Semibold(Font, Font.SizeInPoints * 2.2f); return huge; } }
         private void DropFonts()
         {
             if (bold != null) { bold.Dispose(); bold = null; }

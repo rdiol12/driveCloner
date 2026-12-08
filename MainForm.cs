@@ -85,6 +85,9 @@ namespace DriveCloner
         private List<DiskInfo> allDisks = new List<DiskInfo>();
         private string isoSpaceFor = "";
         private readonly LinkLabel lnkCopyLog = new LinkLabel();
+        private readonly LinkLabel lnkDetails = new LinkLabel();   // shows / hides the log
+        private bool detailsShown = true;
+        private Control[] footer;                                   // the status row under the page (moves with the log)
         private readonly System.Windows.Forms.Timer plugTimer = new System.Windows.Forms.Timer();
         private string lastDriveSignature = "";
         private const string Title = "DriveCloner";
@@ -194,7 +197,7 @@ namespace DriveCloner
             tabs.SelectedIndexChanged += delegate
             {
                 nav.SelectedIndex = tabs.SelectedIndex;
-                lblPage.Text = tabs.SelectedTab == null ? "" : tabs.SelectedTab.Text == "Home" ? "What do you want to do?" : tabs.SelectedTab.Text;
+                lblPage.Text = tabs.SelectedTab == null ? "" : tabs.SelectedTab.Text;
                 if (tabs.SelectedTab != null && tabs.SelectedTab.Text == ScheduleTitle) RefreshSchedules();
                 if (tabs.SelectedTab != null && tabs.SelectedTab.Text == "Image from a VM" && rbVmHyperV.Checked && !vmsLoaded && job == null)
                     LoadVms(false);
@@ -208,6 +211,7 @@ namespace DriveCloner
             btnCancel.SetBounds(682, 341, 86, 28);
             btnCancel.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             btnCancel.Enabled = false;
+            btnCancel.Visible = bar.Visible = false;   // shown while something runs (SetBusy)
             btnCancel.Click += delegate
             {
                 if (job != null && job.Cancelable)
@@ -218,7 +222,7 @@ namespace DriveCloner
                 }
             };
 
-            lblStatus.SetBounds(12, 374, 416, 20);
+            lblStatus.SetBounds(12, 374, 336, 20);
             lblStatus.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             lblStatus.Text = "Ready.";
 
@@ -232,6 +236,12 @@ namespace DriveCloner
             chkShutdown.Text = "Shut down the PC when done";
             chkShutdown.SetBounds(520, 372, 186, 22);
             chkShutdown.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+
+            lnkDetails.Text = "Show details";
+            lnkDetails.AutoSize = true;
+            lnkDetails.Location = new Point(352, 374);
+            lnkDetails.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            lnkDetails.LinkClicked += delegate { ShowDetails(!detailsShown); };
 
             lnkCopyLog.Text = "Copy log";
             lnkCopyLog.AutoSize = true;
@@ -254,7 +264,8 @@ namespace DriveCloner
             txtLog.SetBounds(12, 400, 756, 284);
             txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
 
-            Controls.AddRange(new Control[] { tabs, bar, btnCancel, lblStatus, chkShutdown, lnkCopyLog, txtLog });
+            Controls.AddRange(new Control[] { tabs, bar, btnCancel, lblStatus, chkShutdown, lnkDetails, lnkCopyLog, txtLog });
+            footer = new Control[] { bar, btnCancel, lblStatus, btnRestart, chkShutdown, lnkDetails, lnkCopyLog };
             foreach (Button main in new Button[] { btnBkStart, btnRsStart, btnClone, btnVmStart, btnVtInstall })
                 ((FluentButton)main).Primary = true;   // each page's main action gets the accent colour
 
@@ -276,9 +287,10 @@ namespace DriveCloner
             nav.SelectedChanged += delegate { if (nav.SelectedIndex < tabs.TabPages.Count) tabs.SelectedIndex = nav.SelectedIndex; };
 
             lblPage.SetBounds(NavW + 12, 8, 440, 34);
-            lblPage.Font = new Font("Segoe UI", Ui.Pt(15f), FontStyle.Bold);
+            lblPage.Font = Theme.Semibold(new Font("Segoe UI", Ui.Pt(15f)));
             lblPage.TextAlign = ContentAlignment.MiddleLeft;
-            lblPage.Text = "What do you want to do?";
+            lblPage.UseMnemonic = false;   // "Recovery & Accounts", not "Recovery _Accounts"
+            lblPage.Text = "Home";
 
             netButton.SetBounds(ClientSize.Width - 12 - 250, 10, 250, 30);
             netButton.Anchor = AnchorStyles.Top | AnchorStyles.Right;
@@ -339,8 +351,32 @@ namespace DriveCloner
             };
 
             Ui.Fit(this);
+            ShowDetails(false);   // the log stays one click away ("Show details"), like the details pane of Windows' own tools
             float zoom = Ui.Factor();
             if (zoom > 1.01f) MinimumSize = new Size((int)((796 + NavW) * zoom), (int)((636 + HeadH) * zoom));
+        }
+
+        // Folds the log away (the page grows into its space, the status row moves to the bottom) or brings it back.
+        private void ShowDetails(bool show)
+        {
+            if (show == detailsShown || footer == null) return;
+            int delta = txtLog.Bottom - lblStatus.Bottom;
+            SuspendLayout();
+            if (!show) txtLog.Visible = false;
+            AnchorStyles grow = show ? AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right : AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
+            tabs.Anchor = progress.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            tabs.Height += show ? -delta : delta;
+            progress.Height += show ? -delta : delta;
+            tabs.Anchor = progress.Anchor = grow;
+            foreach (Control c in footer)
+            {
+                c.Top += show ? -delta : delta;
+                c.Anchor = (c.Anchor & ~(AnchorStyles.Top | AnchorStyles.Bottom)) | (show ? AnchorStyles.Top : AnchorStyles.Bottom);
+            }
+            if (show) txtLog.Visible = true;
+            detailsShown = show;
+            lnkDetails.Text = show ? "Hide details" : "Show details";
+            ResumeLayout(true);
         }
 
         private static string LogPath
@@ -7610,6 +7646,7 @@ namespace DriveCloner
                     Taskbar.Value(this, 1, 1);
                     Taskbar.Flash(this);
                     lblStatus.Text = "Stopped because of an error.";
+                    ShowDetails(true);
                     MessageBox.Show(this, current.Error, "DriveCloner", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     Taskbar.State(this, Taskbar.None);
                     RefreshDisks(true);
@@ -7735,6 +7772,7 @@ namespace DriveCloner
         {
             foreach (TabPage p in tabs.TabPages) p.Enabled = !busy;
             btnCancel.Enabled = busy;
+            bar.Visible = btnCancel.Visible = busy;   // idle: no empty progress bar or greyed-out Cancel under the page
         }
 
         // Restarts or powers off the machine. WinPE has no shutdown.exe - it uses wpeutil.

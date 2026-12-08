@@ -191,45 +191,13 @@ namespace DriveCloner
         }
     }
 
-    // The window icons of the tool dialogs, drawn like the app's other icons (white line art on a coloured tile).
+    // The window icons of the tool dialogs.
     internal static class ToolIcons
     {
+        // Same look as every other icon tile (Icons.Tile, Fluent UI System Icons).
         public static void Tile(Graphics g, string icon, Color fill, RectangleF r)
         {
-            SmoothingMode old = g.SmoothingMode; g.SmoothingMode = SmoothingMode.AntiAlias;
-            Theme.FillRound(g, fill, r, r.Width * 0.2f);
-            float u = r.Width / 24f, x = r.X, y = r.Y;
-            Func<float, float, PointF> P = delegate(float a, float b) { return new PointF(x + a * u, y + b * u); };
-            using (Pen p = new Pen(Color.White, Math.Max(1.5f, 1.8f * u)))
-            {
-                p.StartCap = LineCap.Round; p.EndCap = LineCap.Round; p.LineJoin = LineJoin.Round;
-                if (icon == "shield")
-                {
-                    using (GraphicsPath s = new GraphicsPath())
-                    {
-                        s.AddLine(P(12, 5), P(18, 7.2f));
-                        s.AddBezier(P(18, 7.2f), P(18, 13), P(16, 16.5f), P(12, 19));
-                        s.AddBezier(P(12, 19), P(8, 16.5f), P(6, 13), P(6, 7.2f));
-                        s.CloseFigure();
-                        g.DrawPath(p, s);
-                    }
-                    g.DrawLines(p, new PointF[] { P(9.3f, 12), P(11.3f, 14), P(14.8f, 10.2f) });
-                }
-                else if (icon == "gauge")
-                {
-                    g.DrawArc(p, x + 5 * u, y + 6 * u, 14 * u, 14 * u, 150, 240);
-                    g.DrawLine(p, P(12, 13), P(15.5f, 9.5f));
-                    using (SolidBrush b = new SolidBrush(Color.White)) g.FillEllipse(b, x + 10.6f * u, y + 11.6f * u, 2.8f * u, 2.8f * u);
-                }
-                else if (icon == "netboot")
-                {
-                    g.DrawRectangle(p, x + 7 * u, y + 4.5f * u, 10 * u, 7 * u);
-                    g.DrawLine(p, P(12, 11.5f), P(12, 15.5f));
-                    g.DrawLine(p, P(5, 15.5f), P(19, 15.5f));
-                    g.DrawLine(p, P(5, 15.5f), P(5, 18.5f)); g.DrawLine(p, P(12, 15.5f), P(12, 18.5f)); g.DrawLine(p, P(19, 15.5f), P(19, 18.5f));
-                }
-            }
-            g.SmoothingMode = old;
+            Icons.Tile(g, icon, fill, r, r.Width * 0.2f);
         }
     }
 }

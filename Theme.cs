@@ -248,6 +248,26 @@ namespace DriveCloner
             }
         }
 
+        // Windows 11 headings are Segoe UI Semibold, not Bold. Full Windows has it; where it is missing (some WinPE builds)
+        // this falls back to Bold of the same family.
+        private static int semiboldState;   // 0 = not checked, 1 = installed, 2 = missing
+        public static Font Semibold(Font basis, float sizePt)
+        {
+            if (semiboldState == 0)
+            {
+                semiboldState = 2;
+                try
+                {
+                    using (System.Drawing.Text.InstalledFontCollection fc = new System.Drawing.Text.InstalledFontCollection())
+                        foreach (FontFamily ff in fc.Families) if (ff.Name == "Segoe UI Semibold") { semiboldState = 1; break; }
+                }
+                catch (Exception) { }
+            }
+            if (semiboldState == 1 && basis.FontFamily.Name == "Segoe UI") return new Font("Segoe UI Semibold", sizePt, FontStyle.Regular);
+            return new Font(basis.FontFamily, sizePt, FontStyle.Bold);
+        }
+        public static Font Semibold(Font basis) { return Semibold(basis, basis.SizeInPoints); }
+
         public static void Write(Graphics g, string s, Font f, Color c, Rectangle r, bool wrap)
         {
             TextFormatFlags fl = TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding |
@@ -263,18 +283,47 @@ namespace DriveCloner
             Orange = Color.FromArgb(194, 87, 12), Purple = Color.FromArgb(122, 63, 196), Teal = Color.FromArgb(14, 122, 134),
             Pink = Color.FromArgb(181, 51, 138), Slate = Color.FromArgb(84, 96, 110), Red = Color.FromArgb(164, 38, 44);
 
-        // A coloured rounded tile with a white icon on it.
+        public static int TileStyle = 1;   // 0 = glyph only, 1 = accent glyph on a neutral square, 2 = soft tint of the category colour
+
+        // An icon "tile" the Windows 11 way: a Fluent outline icon, no saturated blocks with white glyphs. TileStyle picks
+        // how much colour it gets; `fill` (the old tile colour) is only used by style 2.
         public static void Tile(Graphics g, string icon, Color fill, RectangleF r, float radius)
         {
             SmoothingMode old = g.SmoothingMode; g.SmoothingMode = SmoothingMode.AntiAlias;
-            Theme.FillRound(g, fill, r, radius);
-            float inset = r.Width * 0.22f;
-            Draw(g, icon, RectangleF.Inflate(r, -inset, -inset), Color.White, Color.White);
+            Palette t = Theme.Cur;
+            Color glyph = Ink(fill);
+            float inset = r.Width * (TileStyle == 0 ? 0.12f : 0.24f);
+            if (TileStyle == 1) { glyph = t.Accent; Theme.Card(g, r, Math.Min(radius, Theme.S(6)), t.Ctl, t.Line); }
+            else if (TileStyle == 2)
+                Theme.FillRound(g, Color.FromArgb(Theme.IsDark ? 46 : 28, fill), r, Math.Min(radius, Theme.S(6)));
+            else glyph = t.Text;
+            Draw(g, icon, RectangleF.Inflate(r, -inset, -inset), glyph, glyph);
             g.SmoothingMode = old;
         }
 
-        // `dim` is used by "wifi1".."wifi3" for the arcs above the signal level, and by "wifi0" for all of them.
+        // The category colour, toned for text-like use on the current theme (readable, not neon).
+        public static Color Ink(Color c)
+        {
+            if (!Theme.IsDark) return c;
+            return Color.FromArgb(255, (c.R + 2 * 235) / 3, (c.G + 2 * 235) / 3, (c.B + 2 * 235) / 3);
+        }
+
+        // The Fluent icon (see FluentIcons.cs); the older hand-drawn shapes below are only a fallback for unknown names.
+        // Wi-Fi: "wifi0".."wifi3" draw all arcs in `dim`, then the arcs up to the signal level in `color`.
         public static void Draw(Graphics g, string icon, RectangleF box, Color color, Color dim)
+        {
+            if (icon != null && icon.StartsWith("wifi") && icon.Length == 5)
+            {
+                int level = icon[4] - '0';
+                FluentIcons.Fill(g, "wifi3", box, level >= 3 ? color : dim);
+                if (level >= 1 && level < 3) FluentIcons.Fill(g, "wifi" + level, box, color);
+                return;
+            }
+            if (icon != null && FluentIcons.Fill(g, icon, box, color)) return;
+            DrawLegacy(g, icon, box, color, dim);
+        }
+
+        private static void DrawLegacy(Graphics g, string icon, RectangleF box, Color color, Color dim)
         {
             SmoothingMode old = g.SmoothingMode; g.SmoothingMode = SmoothingMode.AntiAlias;
             float u = box.Width / 24f, x = box.X, y = box.Y;
@@ -629,14 +678,14 @@ namespace DriveCloner
             }
         }
 
-        private Font Bold { get { if (bold == null) bold = new Font(Font, FontStyle.Bold); return bold; } }
+        private Font Bold { get { if (bold == null) bold = Theme.Semibold(Font); return bold; } }
         protected override void OnFontChanged(EventArgs e) { if (bold != null) { bold.Dispose(); bold = null; } base.OnFontChanged(e); }
-        protected override void Dispose(bool disposing) { if (disposing && bold != null) bold.Dispose(); base.Dispose(disposing); }
+        protected override void Dispose(bool disposing) { if (disposing) { if (bold != null) bold.Dispose(); if (appIcon != null) appIcon.Dispose(); } base.Dispose(disposing); }
 
-        private int Top0 { get { return Theme.S(52); } }
-        private int RowH { get { return Theme.S(38); } }
-        private Rectangle Row(int i) { return new Rectangle(Theme.S(6), Top0 + i * RowH, Width - Theme.S(12), RowH - Theme.S(2)); }
-        private Rectangle ThemeRow { get { return new Rectangle(Theme.S(6), Height - RowH - Theme.S(6), Width - Theme.S(12), RowH - Theme.S(2)); } }
+        private int Top0 { get { return Theme.S(56); } }
+        private int RowH { get { return Theme.S(40); } }
+        private Rectangle Row(int i) { return new Rectangle(Theme.S(6), Top0 + i * RowH, Width - Theme.S(12), RowH - Theme.S(4)); }
+        private Rectangle ThemeRow { get { return new Rectangle(Theme.S(6), Height - RowH - Theme.S(6), Width - Theme.S(12), RowH - Theme.S(4)); } }
 
         // items.Count = the theme switch; -1 = nothing.
         private int Hit(Point p)
@@ -664,17 +713,36 @@ namespace DriveCloner
         protected override void OnGotFocus(EventArgs e) { Invalidate(); base.OnGotFocus(e); }
         protected override void OnLostFocus(EventArgs e) { Invalidate(); base.OnLostFocus(e); }
 
-        private void DrawRow(Graphics g, Rectangle r, string icon, Color tile, string text, bool sel, bool hot, bool plainIcon)
+        // Windows 11 navigation: a 16 px monochrome Fluent icon, regular-weight text, a soft fill and a short accent pill
+        // for the selected page. No coloured tiles.
+        private void DrawRow(Graphics g, Rectangle r, string icon, string text, bool sel, bool hot)
         {
             Palette t = Theme.Cur;
-            if (sel || hot) { g.SmoothingMode = SmoothingMode.AntiAlias; Theme.FillRound(g, sel ? t.NavSel : t.NavHover, r, Theme.S(5)); }
-            if (sel) Theme.FillRound(g, t.Accent, new RectangleF(r.X, r.Y + r.Height * 0.28f, Theme.S(3), r.Height * 0.44f), Theme.S(1.5f));
-            int ic = Theme.S(24);
-            RectangleF box = new RectangleF(r.X + Theme.S(10), r.Y + (r.Height - ic) / 2f, ic, ic);
-            if (plainIcon) Icons.Draw(g, icon, RectangleF.Inflate(box, -Theme.S(3), -Theme.S(3)), t.Sub, t.Sub);
-            else Icons.Tile(g, icon, tile, box, Theme.S(6));
-            Rectangle tr = new Rectangle((int)box.Right + Theme.S(10), r.Y, r.Right - (int)box.Right - Theme.S(14), r.Height);
-            Theme.Write(g, text, sel ? Bold : Font, t.Text, tr, false);
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (sel || hot) Theme.FillRound(g, sel ? t.NavSel : t.NavHover, r, Theme.S(4));
+            if (sel) Theme.FillRound(g, t.Accent, new RectangleF(r.X, r.Y + (r.Height - Theme.S(16)) / 2f, Theme.S(3), Theme.S(16)), Theme.S(1.5f));
+            int ic = Theme.S(16);
+            RectangleF box = new RectangleF(r.X + Theme.S(14), r.Y + (r.Height - ic) / 2f, ic, ic);
+            Icons.Draw(g, icon, box, t.Text, t.Text);
+            Rectangle tr = new Rectangle((int)box.Right + Theme.S(14), r.Y, r.Right - (int)box.Right - Theme.S(18), r.Height);
+            Theme.Write(g, text, Font, t.Text, tr, false);
+        }
+
+        private Bitmap appIcon;
+        private Bitmap AppIcon
+        {
+            get
+            {
+                if (appIcon != null) return appIcon;
+                try
+                {
+                    Form f = FindForm();
+                    Icon src = f != null && f.Icon != null ? f.Icon : Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+                    if (src != null) using (Icon sized = new Icon(src, Theme.S(32), Theme.S(32))) appIcon = sized.ToBitmap();
+                }
+                catch (Exception) { }
+                return appIcon;
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
@@ -682,16 +750,17 @@ namespace DriveCloner
             Palette t = Theme.Cur;
             Graphics g = e.Graphics;
             g.Clear(t.Win);
-            int ic = Theme.S(26);
-            RectangleF logo = new RectangleF(Theme.S(16), Theme.S(13), ic, ic);
-            Icons.Tile(g, "clone", Icons.Blue, logo, Theme.S(7));
-            Theme.Write(g, "DriveCloner", Bold, t.Text, new Rectangle((int)logo.Right + Theme.S(10), Theme.S(6), Width, Theme.S(24)), false);
+            int ic = Theme.S(20);
+            RectangleF logo = new RectangleF(Theme.S(18), Theme.S(16), ic, ic);
+            if (AppIcon != null) { g.InterpolationMode = InterpolationMode.HighQualityBicubic; g.DrawImage(AppIcon, logo); }
+            else Icons.Draw(g, "disk", logo, t.Accent, t.Accent);
+            int tx = (int)logo.Right + Theme.S(12);
+            Theme.Write(g, "DriveCloner", Bold, t.Text, new Rectangle(tx, Theme.S(8), Width - tx, Theme.S(20)), false);
             Theme.Write(g, WinPeBuilder.IsWinPe() ? "Rescue USB" : "Backup and restore", Font, t.Sub,
-                        new Rectangle((int)logo.Right + Theme.S(10), Theme.S(25), Width, Theme.S(20)), false);
+                        new Rectangle(tx, Theme.S(26), Width - tx, Theme.S(18)), false);
             for (int i = 0; i < items.Count; i++)
-                DrawRow(g, Row(i), items[i].Icon, items[i].Color, items[i].Text, i == selected, i == hover, false);
-            using (Pen pen = new Pen(t.Line)) g.DrawLine(pen, Theme.S(12), ThemeRow.Y - Theme.S(5), Width - Theme.S(12), ThemeRow.Y - Theme.S(5));
-            DrawRow(g, ThemeRow, "theme", t.Sub, Theme.IsDark ? "Switch to light" : "Switch to dark", false, hover == items.Count, true);
+                DrawRow(g, Row(i), items[i].Icon, items[i].Text, i == selected, i == hover);
+            DrawRow(g, ThemeRow, "theme", Theme.IsDark ? "Switch to light" : "Switch to dark", false, hover == items.Count);
             if (Focused && ShowFocusCues && selected < items.Count)
                 ControlPaint.DrawFocusRectangle(g, Rectangle.Inflate(Row(selected), -2, -2), t.Text, t.NavSel);
         }
