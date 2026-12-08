@@ -328,6 +328,25 @@ namespace DriveCloner
                         g.DrawEllipse(p, x + 3.5f * u, y + 3.5f * u, 17 * u, 17 * u);
                         g.DrawLines(p, new PointF[] { P(12, 7.5f), P(12, 12), P(15.5f, 14) });
                         break;
+                    case "apps":      // 2 x 2 tiles: "All tools"
+                        RR(4, 4, 7, 7); RR(13, 4, 7, 7); RR(4, 13, 7, 7); RR(13, 13, 7, 7);
+                        break;
+                    case "chip":      // drivers
+                        RR(6, 6, 12, 12);
+                        for (int i = 0; i < 3; i++)
+                        {
+                            float k = 9 + i * 3;
+                            g.DrawLine(p, P(k, 3), P(k, 6)); g.DrawLine(p, P(k, 18), P(k, 21));
+                            g.DrawLine(p, P(3, k), P(6, k)); g.DrawLine(p, P(18, k), P(21, k));
+                        }
+                        break;
+                    case "shield":    // Smart App Control / security
+                        g.DrawPolygon(p, new PointF[] { P(12, 3), P(20, 6), P(19, 13), P(12, 21), P(5, 13), P(4, 6) });
+                        g.DrawLines(p, new PointF[] { P(8.5f, 12), P(11, 14.5f), P(15.5f, 9.5f) });
+                        break;
+                    case "search":
+                        g.DrawEllipse(p, x + 4 * u, y + 4 * u, 11 * u, 11 * u); g.DrawLine(p, P(13.5f, 13.5f), P(20, 20));
+                        break;
                     case "theme":
                         g.DrawEllipse(p, x + 4 * u, y + 4 * u, 16 * u, 16 * u); g.FillPie(b, x + 4 * u, y + 4 * u, 16 * u, 16 * u, 90, 180);
                         break;

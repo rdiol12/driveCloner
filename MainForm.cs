@@ -182,6 +182,7 @@ namespace DriveCloner
             tabs.SetBounds(12, 12, 756, 320);
             tabs.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             tabs.TabPages.Add(BuildHomeTab());
+            tabs.TabPages.Add(BuildLauncherTab());
             tabs.TabPages.Add(BuildBackupTab());
             tabs.TabPages.Add(BuildScheduleTab());
             tabs.TabPages.Add(BuildRestoreTab());
@@ -263,6 +264,7 @@ namespace DriveCloner
             nav.SetBounds(0, 0, NavW, ClientSize.Height);
             nav.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left;
             nav.Add("home", "Home", Icons.Blue);
+            nav.Add("apps", LauncherTitle, Icons.Slate);
             nav.Add("backup", "Back up a drive", Icons.Green);
             nav.Add("clock", "Scheduled backups", Icons.Teal);
             nav.Add("restore", "Restore a backup", Icons.Orange);
@@ -332,6 +334,7 @@ namespace DriveCloner
                 NetMonitor.Start(this);     // live wired / Wi-Fi status for the network button and the Home page
                 AutoLoadDriversIfWinPe();   // in the rescue USB, borrow the booted machine's own drivers automatically
                 CheckBootMenuUpkeep();      // a stale / broken "DriveCloner Rescue" boot-menu entry on this PC?
+                LauncherStartup();          // "/open:" from a Start menu shortcut; the rescue USB's Start menu and capture offer
             };
 
             Ui.Fit(this);
@@ -1863,18 +1866,26 @@ namespace DriveCloner
         }
 
         // Gives the selected Windows (offline, or this PC) a new machine SID through Sysprep /generalize - see NewSid.cs.
-        private void StartNewSid()
+        private void StartNewSid() { StartNewSid(false); }
+
+        // forImaging: Sysprep then shut down, so the rescue USB can capture the generalized Windows into a .wim.
+        private void StartNewSid(bool forImaging)
         {
             if (job != null && !job.Finished) { Info("Another operation is still running."); return; }
             string root = SelectedRecoveryRoot();
-            if (root == null) { Info("Select the Windows partition to give a new SID first (the drop-down at the top of this page)."); return; }
+            if (root == null)
+            {
+                foreach (TabPage p in tabs.TabPages) if (p.Text == "Recovery & Accounts") { tabs.SelectedTab = p; break; }
+                Info("Select the Windows partition first (the drop-down at the top of \"Recovery & Accounts\"), then try again.");
+                return;
+            }
             bool here = NewSid.IsRunningWindows(root);
             string problem;
             Cursor = Cursors.WaitCursor;
             try { problem = NewSid.Problem(null, root); } finally { Cursor = Cursors.Default; }
             if (problem != null) { Info(problem); return; }
             NewSidOptions opts;
-            using (NewSidForm f = new NewSidForm(root, here))
+            using (NewSidForm f = new NewSidForm(root, here, forImaging))
             {
                 if (f.ShowDialog(this) != DialogResult.OK) return;
                 opts = f.Options;
@@ -1884,11 +1895,18 @@ namespace DriveCloner
                 if (here)
                 {
                     NewSid.RunNow(j, opts);
-                    j.Summary = "Sysprep is giving this PC a new SID; it restarts into a short Windows setup.";
+                    j.Summary = forImaging ? "Sysprep is generalizing this PC; it shuts down when done. Then boot the DriveCloner USB to capture it."
+                                           : "Sysprep is giving this PC a new SID; it restarts into a short Windows setup.";
                 }
                 else
                 {
                     NewSid.Schedule(j, root, opts);
+                    if (forImaging)
+                        j.Summary = "The Windows on " + root + " is generalized on its next start, then the PC shuts down by itself.\r\n\r\n" +
+                                    "1. Remove the USB (or pick the internal disk) and start the PC once.\r\n" +
+                                    "2. When it has shut down, boot this USB again: DriveCloner offers to capture it into a .wim.\r\n\r\n" +
+                                    "If Sysprep fails, Windows starts normally and leaves DriveCloner-NewSid-FAILED.txt on its drive.";
+                    else
                     j.Summary = "The Windows on " + root + " gets a new SID on its next start: it runs Sysprep, restarts, and goes through a short " +
                                 "Windows setup before the sign-in screen.\r\n\r\nIf it fails, Windows starts normally and leaves " +
                                 "DriveCloner-NewSid-FAILED.txt on its drive (log: Windows\\Temp\\DriveCloner-NewSid.log).";

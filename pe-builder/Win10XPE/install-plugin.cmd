@@ -31,6 +31,8 @@ copy /y "%HERE%DriveCloner_XPE.Script" "%DEST%\" >nul || (echo copy failed & pau
 copy /y "%SRC%\DriveCloner.exe" "%DEST%\DriveCloner\" >nul
 if exist "%SRC%\chntpw.exe" copy /y "%SRC%\chntpw.exe" "%DEST%\DriveCloner\" >nul
 if exist "%SRC%\net-drivers" xcopy /e /i /y /q "%SRC%\net-drivers" "%DEST%\DriveCloner\net-drivers\" >nul
+if exist "%SRC%\extra-tools" xcopy /e /i /y /q "%SRC%\extra-tools" "%DEST%\DriveCloner\extra-tools\" >nul
+if exist "%SRC%\tools-menu.txt" copy /y "%SRC%\tools-menu.txt" "%DEST%\DriveCloner\" >nul
 
 echo.
 echo  DriveCloner added to Win10XPE:  %DEST%

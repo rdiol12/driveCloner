@@ -86,6 +86,15 @@ unlicensed is shipped.
    tick those if you own a licence.
 6. Press **Build**, then copy the ISO onto your Ventoy USB.
 
+**Tools menu.** At boot, `DriveCloner.exe /startmenu` fills Start with category folders (Backup & Restore,
+Disk Tools, Passwords & Accounts, Network & Remote, Boot & Recovery, Drivers, Utilities) holding DriveCloner's
+own features and every free tool it finds. The app has the same list on its **All tools** page (on full
+Windows too). Add your own tools by putting them in `extra-tools\<Category>\` or listing them in
+`tools-menu.txt` next to `DriveCloner.exe` (`Category | Name | program | arguments | hint`).
+
+**Generalize for imaging** (All tools > Backup & Restore) runs Sysprep on a Windows and shuts it down. Boot
+the USB again and DriveCloner offers to capture it into a `.wim` on a USB stick or network share.
+
 The plain ADK rescue ISO (above) still works and stays the quick option.
 ### ARM laptops (experimental)
 
