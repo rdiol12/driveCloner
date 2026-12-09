@@ -70,7 +70,8 @@ virtual machine and saves screenshots (the `boot-screenshots` artifact).
 
 ### Windows-desktop rescue USB (Win10XPE)
 
-For a rescue USB that looks and works like a small Windows (real Explorer, taskbar, Start menu,
+The normal ISO above already has DriveCloner's own Windows-style desktop. For Microsoft's real Explorer instead
+(taskbar, Start menu,
 Wi-Fi, sound, browser and your tools, in the spirit of Sergei Strelec's WinPE), build it with
 **[Win10XPE](https://win10xpe.sourceforge.io)** and add DriveCloner as a plugin. Win10XPE is a free,
 long-running PE builder that supports Windows 11; it builds from **your own** Windows ISO, so nothing
