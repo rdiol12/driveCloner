@@ -176,9 +176,9 @@ namespace DriveCloner
             Text = Title;
             Font = new Font("Segoe UI", Ui.Pt(9f));
             StartPosition = FormStartPosition.CenterScreen;
-            // On the rescue USB there is no taskbar or desktop to go back to: fill the screen, and cover the
-            // startnet.cmd console that otherwise ends up on top of (or peeking out behind) the window.
-            if (WinPeBuilder.IsWinPe()) WindowState = FormWindowState.Maximized;
+            // On a rescue USB without our desktop (/desktop) there is nothing to go back to: fill the screen, and cover
+            // the startnet.cmd console that otherwise ends up on top of (or peeking out behind) the window.
+            if (WinPeBuilder.IsWinPe() && Environment.GetEnvironmentVariable(RescueDesktop.EnvFlag) == null) WindowState = FormWindowState.Maximized;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
             // The controls below keep their original coordinates (a 780 x 696 window); at the end they are all moved
             // right / down to make room for the left menu and the header.

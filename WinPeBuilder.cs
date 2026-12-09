@@ -37,6 +37,14 @@ namespace DriveCloner
         public static bool AdkReady { get { return File.Exists(AdkDism) && File.Exists(Path.Combine(OCS, "WinPE-NetFx.cab")); } }
 
         // True when running inside WinPE (the rescue USB), where auto-loading the host's drivers is wanted.
+        // startnet.cmd of the rescue image: networking, then the desktop (which opens DriveCloner). The desktop only ends
+        // if it fails; then DriveCloner alone, and the console as the last resort (closing it would restart the PC).
+        public const string StartnetCmd =
+            "wpeinit\r\n" +
+            "start \"DriveCloner desktop\" /wait \"%SystemDrive%\\DriveCloner\\DriveCloner.exe\" /desktop\r\n" +
+            "start \"DriveCloner\" /wait \"%SystemDrive%\\DriveCloner\\DriveCloner.exe\"\r\n" +
+            "cmd.exe\r\n";
+
         public static bool IsWinPe()
         {
             try { using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\MiniNT")) return k != null; }
@@ -193,7 +201,7 @@ namespace DriveCloner
             SmartCtl.CopyInto(job, appDir);   // disk health checks (smartmontools, GPL - its notice goes along)
 
             string startnet = Path.Combine(mnt, @"Windows\System32\startnet.cmd");
-            File.WriteAllText(startnet, "wpeinit\r\nstart \"DriveCloner\" /wait \"%SystemDrive%\\DriveCloner\\DriveCloner.exe\"\r\ncmd.exe\r\n");
+            File.WriteAllText(startnet, WinPeBuilder.StartnetCmd);
 
             // Remote access (screen over VNC, cmd/PowerShell over SSH) when it is turned on under Boot USB > Remote access.
             // It adds its own line to startnet.cmd, so it must run after startnet.cmd is written.
@@ -1392,7 +1400,7 @@ namespace DriveCloner
                     string startnet = Path.Combine(sys32, "startnet.cmd");
                     string cur = File.Exists(startnet) ? File.ReadAllText(startnet) : "";
                     if (cur.IndexOf("DriveCloner.exe", StringComparison.OrdinalIgnoreCase) < 0)
-                        File.WriteAllText(startnet, "wpeinit\r\nstart \"DriveCloner\" /wait \"%SystemDrive%\\DriveCloner\\DriveCloner.exe\"\r\ncmd.exe\r\n");
+                        File.WriteAllText(startnet, WinPeBuilder.StartnetCmd);
                     commit = true;
                 }
             }

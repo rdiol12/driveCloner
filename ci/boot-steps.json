@@ -1,101 +1,11 @@
 [
- {
-  "wait": 2,
-  "shot": "home"
- },
- {
-  "click": [
-   70,
-   137
-  ],
-  "wait": 5,
-  "shot": "all-tools"
- },
- {
-  "click": [
-   70,
-   177
-  ],
-  "wait": 5,
-  "shot": "backup"
- },
- {
-  "click": [
-   70,
-   217
-  ],
-  "wait": 5,
-  "shot": "scheduled-backups"
- },
- {
-  "click": [
-   70,
-   257
-  ],
-  "wait": 5,
-  "shot": "restore"
- },
- {
-  "click": [
-   70,
-   297
-  ],
-  "wait": 5,
-  "shot": "copy-drive"
- },
- {
-  "click": [
-   70,
-   337
-  ],
-  "wait": 5,
-  "shot": "image-from-vm"
- },
- {
-  "click": [
-   70,
-   377
-  ],
-  "wait": 5,
-  "shot": "boot-usb"
- },
- {
-  "click": [
-   70,
-   417
-  ],
-  "wait": 5,
-  "shot": "tools"
- },
- {
-  "click": [
-   70,
-   457
-  ],
-  "wait": 5,
-  "shot": "recovery-accounts"
- },
- {
-  "click": [
-   70,
-   97
-  ],
-  "wait": 2
- },
- {
-  "click": [
-   90,
-   771
-  ],
-  "wait": 5,
-  "shot": "home-light"
- },
- {
-  "click": [
-   70,
-   137
-  ],
-  "wait": 5,
-  "shot": "all-tools-light"
- }
+ {"wait": 3, "shot": "desktop-with-app"},
+ {"click": [590, 776], "wait": 2, "shot": "desktop"},
+ {"click": [542, 776], "wait": 3, "shot": "start-menu"},
+ {"click": [344, 262], "wait": 2, "shot": "start-disk-tools"},
+ {"type": "pass", "wait": 2, "shot": "start-search"},
+ {"keys": ["esc"], "wait": 1},
+ {"click": [46, 140], "double": true, "wait": 5, "shot": "this-pc"},
+ {"click": [590, 776], "wait": 3, "shot": "app-from-taskbar"},
+ {"click": [70, 137], "wait": 4, "shot": "app-all-tools"}
 ]
