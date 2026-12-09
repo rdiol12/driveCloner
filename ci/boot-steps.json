@@ -10,5 +10,17 @@
  {"click": [214, 145], "wait": 4, "shot": "app-all-tools"},
  {"click": [542, 776], "wait": 2},
  {"click": [956, 708], "wait": 2, "shot": "power-menu"},
- {"keys": ["esc"], "wait": 1}
+ {"keys": ["esc"], "wait": 1},
+ {"click": [542, 776], "wait": 2},
+ {"type": "group policy", "wait": 2, "shot": "regpol-start-search"},
+ {"keys": ["ret"], "wait": 15, "shot": "regpol-group-policy"},
+ {"click": [120, 132], "wait": 3, "shot": "regpol-quick-fixes"},
+ {"click": [1202, 249], "wait": 3, "shot": "regpol-quick-fix-toggled"},
+ {"click": [120, 332], "wait": 3, "shot": "regpol-changes"},
+ {"click": [869, 66], "wait": 3, "shot": "regpol-undone"},
+ {"click": [120, 212], "wait": 10, "shot": "regpol-services"},
+ {"click": [120, 252], "wait": 4, "shot": "regpol-startup"},
+ {"click": [120, 292], "wait": 3},
+ {"click": [300, 296], "wait": 2},
+ {"keys": ["right"], "wait": 3, "shot": "regpol-registry"}
 ]

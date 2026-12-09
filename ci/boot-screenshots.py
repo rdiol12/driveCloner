@@ -176,6 +176,7 @@ def main():
     ap.add_argument("--interval", type=float, default=8)
     ap.add_argument("--mem", default="4096")
     ap.add_argument("--res", default="1280x800", help="screen size offered to the firmware (UEFI only)")
+    ap.add_argument("--extra-disk", help="a second disk for the VM (.vhd / .qcow2 / raw), opened read-only for the test")
     a = ap.parse_args()
 
     os.makedirs(a.out, exist_ok=True)
@@ -209,6 +210,11 @@ def main():
            "-nic", "user,model=e1000",
            "-device", "qemu-xhci", "-device", "usb-tablet",
            "-rtc", "base=localtime"]
+    if a.extra_disk:
+        fmt = {".vhd": "vpc", ".vhdx": "vhdx", ".qcow2": "qcow2"}.get(os.path.splitext(a.extra_disk)[1].lower(), "raw")
+        # snapshot=on: the guest may write (the editor does), the file on disk stays as it was.
+        cmd += ["-drive", f"file={os.path.abspath(a.extra_disk)},if=none,id=hd1,format={fmt},snapshot=on",
+                "-device", "ide-hd,drive=hd1,bus=ide.2"]
     if not a.bios:
         code, vars_ = find_ovmf()
         vcopy = os.path.join(tmp, "vars.fd")

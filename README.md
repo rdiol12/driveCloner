@@ -262,6 +262,35 @@ every Windows found (the chosen one becomes the default), `bootsect /nt60 /mbr` 
 optionally DISM `/RevertPendingActions` and offline `sfc`. The old boot menu is saved first to
 `DriveCloner-BootBackup` on the Windows drive. The rescue USB build adds the ADK's `bootsect.exe`.
 
+## Registry, Group Policy and services of the installed Windows
+
+From the rescue USB, **Start → Registry & Settings** (or All tools) edits the Windows on the PC's drive while it is
+not running. One window, six pages:
+
+- **Quick fixes**: one switch each for common repairs and settings: detailed startup messages, Fast Startup,
+  hibernation, restart after a crash, clearing stuck "pending file operations", UAC, automatic device encryption,
+  Remote Desktop (and its firewall rules), the Windows 11 upgrade on unsupported PCs, update restarts and driver
+  updates, suggested apps, diagnostic data, OneDrive, file extensions, hidden files and the classic right-click menu.
+- **Group Policy**: the Local Group Policy Editor (gpedit) for that Windows, built from its own
+  `Windows\PolicyDefinitions` (`.admx` / `.adml`), so it lists exactly what gpedit would, with search, a "set only"
+  filter, every option type and Microsoft's help text. Settings are stored the way gpedit stores them
+  (`Registry.pol`, `gpt.ini`), so they show in gpedit later, and computer settings also go straight into the
+  registry. Works on Windows Home, which has the definitions but no gpedit.
+- **Services**: every service and driver with its startup type and publisher; set Automatic / Delayed / Manual /
+  Disabled (Boot / System for drivers). Disabling a driver Windows needs asks first.
+- **Startup apps**: Run / RunOnce keys and Startup folders of all accounts, enabled and disabled the way Task
+  Manager does it, plus a warning for the places malware hides: a changed Winlogon shell or Userinit, and
+  "debugger" redirects (the `sethc.exe` / `utilman.exe` trick).
+- **Registry editor**: SYSTEM, SOFTWARE, .DEFAULT and every account's NTUSER.DAT and UsrClass.dat; edit, add,
+  rename and delete keys and values, find, an address box that takes `HKLM\SYSTEM\CurrentControlSet\...` paths, and
+  `.reg` export / import.
+- **Changes**: every change can be undone while the window is open. Before the first change to a hive, the whole
+  hive is saved to `DriveCloner-RegBackup\<date>` on that Windows drive; those copies can be put back from here.
+
+The hives are loaded with `RegLoadKey` and unloaded when the window closes. CI runs
+`DriveCloner.exe /offreg-selftest <folder> <log>` against a copy of the build machine's registry, and the VM boot
+test opens the window in the rescue USB on a disk with that copy.
+
 ---
 
 ## Partition manager
@@ -399,3 +428,8 @@ Restore tab). DISM ships with both full Windows and WinPE, so this works the sam
 | `PartitionManager.cs`, `PartitionManagerForm.cs` | Partition manager: disk layout from Storage WMI, changes through diskpart. |
 | `MemTest.cs` | RAM test: MemTest86+ on the boot USB, Windows Memory Diagnostic. |
 | `Vault.cs`, `MainFormVault.cs` | Encrypted vault backups/restores through restic. |
+| `OfflineRegistry.cs`, `RegFile.cs` | Offline registry: hive loading, journaled writes with undo, hive backups, `.reg` files. |
+| `GroupPolicy.cs` | ADMX/ADML reader, `Registry.pol` / `gpt.ini`, policy state and apply (offline gpedit). |
+| `OfflineTweaks.cs` | Quick fixes, services and drivers, startup apps for an offline Windows. |
+| `OfflineEditorForm.cs`, `OfflineEditorControls.cs`, `OfflineEditorDialogs.cs` | The Registry & policies window. |
+| `OfflineSelfTest.cs` | `/offreg-selftest`, the end-to-end check CI runs on a real registry copy. |

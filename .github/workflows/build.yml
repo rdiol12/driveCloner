@@ -54,6 +54,51 @@ jobs:
           if errorlevel 1 (echo x64 build failed. & exit /b 1)
           echo Built DriveCloner-x64.exe
 
+      # The offline registry & policy editor, end to end, against a copy of this machine's own registry (reg save):
+      # load the hives, read every page, write + undo, Group Policy on/off, .reg round trip, unload, put a backup back.
+      - name: Test the registry & policy editor on a copy of a real Windows registry
+        shell: pwsh
+        run: |
+          $root = 'D:\offwin'
+          $cfg = "$root\Windows\System32\config"
+          New-Item -ItemType Directory -Force $cfg | Out-Null
+          reg save HKLM\SOFTWARE "$cfg\SOFTWARE" /y | Out-Null
+          reg save HKLM\SYSTEM "$cfg\SYSTEM" /y | Out-Null
+          reg save HKU\.DEFAULT "$cfg\DEFAULT" /y | Out-Null
+          $sid = ([System.Security.Principal.WindowsIdentity]::GetCurrent()).User.Value
+          $prof = (Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\ProfileList\$sid").ProfileImagePath
+          $udir = Join-Path $root $prof.Substring(3)
+          New-Item -ItemType Directory -Force "$udir\AppData\Local\Microsoft\Windows" | Out-Null
+          reg save HKCU "$udir\NTUSER.DAT" /y | Out-Null
+          reg save "HKU\$($sid)_Classes" "$udir\AppData\Local\Microsoft\Windows\UsrClass.dat" /y 2>$null | Out-Null
+          New-Item -ItemType Directory -Force "$root\Windows\PolicyDefinitions\en-US" | Out-Null
+          Copy-Item C:\Windows\PolicyDefinitions\*.admx "$root\Windows\PolicyDefinitions\"
+          Copy-Item C:\Windows\PolicyDefinitions\en-US\*.adml "$root\Windows\PolicyDefinitions\en-US\"
+          Get-ChildItem $cfg | Format-Table Name, Length
+          $p = Start-Process -FilePath .\DriveCloner.exe -ArgumentList '/offreg-selftest', $root, 'D:\offreg-selftest.log' -Wait -PassThru
+          Get-Content D:\offreg-selftest.log
+          if ($p.ExitCode -ne 0) { throw "Offline registry self-test failed (exit code $($p.ExitCode))." }
+
+      # The same registry copy on a small disk, so the VM boot test can open it in the rescue USB.
+      - name: Put that registry copy on a disk for the VM test
+        shell: pwsh
+        run: |
+          "create vdisk file=`"D:\offwin.vhd`" maximum=2048 type=expandable`r`nselect vdisk file=`"D:\offwin.vhd`"`r`nattach vdisk`r`ncreate partition primary`r`nformat fs=ntfs quick label=Windows`r`nassign letter=W" | Set-Content D:\mk.txt -Encoding ascii
+          diskpart /s D:\mk.txt
+          robocopy D:\offwin W:\ /E /NFL /NDL /NJH /NP | Out-Null
+          "select vdisk file=`"D:\offwin.vhd`"`r`ndetach vdisk" | Set-Content D:\rm.txt -Encoding ascii
+          diskpart /s D:\rm.txt
+          Get-Item D:\offwin.vhd | Format-Table Name, Length
+          exit 0
+
+      - name: Upload the disk for the VM test
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-windows-disk
+          path: D:\offwin.vhd
+          retention-days: 3
+          if-no-files-found: error
+
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
@@ -156,7 +201,7 @@ jobs:
   # boot and of DriveCloner running inside WinPE (artifact "boot-screenshots"). Fails if the screen never settles,
   # so a rescue image that no longer boots is caught on every build.
   boot-test:
-    needs: x64-iso
+    needs: [build, x64-iso]
     runs-on: ubuntu-latest
     timeout-minutes: 40
     steps:
@@ -168,6 +213,11 @@ jobs:
         with:
           name: DriveClonerPE-x64
 
+      - name: Download the disk with a Windows registry (for the registry & policy editor)
+        uses: actions/download-artifact@v4
+        with:
+          name: offline-windows-disk
+
       - name: Install QEMU and UEFI firmware, enable KVM
         run: |
           sudo apt-get update -q
@@ -177,7 +227,7 @@ jobs:
           ls -l /dev/kvm || echo "no KVM - the VM runs in slow emulation"
 
       - name: Boot the ISO (UEFI) and take screenshots
-        run: python3 ci/boot-screenshots.py DriveClonerPE.iso shots/uefi --steps ci/boot-steps.json
+        run: python3 ci/boot-screenshots.py DriveClonerPE.iso shots/uefi --steps ci/boot-steps.json --extra-disk offwin.vhd
 
       - name: Boot the ISO (legacy BIOS) and take screenshots
         if: always()
