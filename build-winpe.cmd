@@ -189,25 +189,16 @@ if exist "%HERE%remote-tools\rescue-remote.ps1" if exist "%HERE%remote-tools\rem
     powershell -NoProfile -ExecutionPolicy Bypass -File "%HERE%remote-tools\rescue-remote.ps1" -Prepare "%MNT%"
 )
 
-rem --- fonts: the app's text is Segoe UI. Some WinPE images register only part of the Segoe UI family, and
-rem  Windows then draws every regular-weight label with the italic face. List what the image has (shown in the
-rem  build log) and register each Segoe UI file that is there but missing from the font list.
-echo.
-echo === Segoe UI fonts in the image ===
-dir /b "%MNT%\Windows\Fonts\seg*.ttf" 2>nul
-reg load HKLM\DC_PE_SOFT "%MNT%\Windows\System32\config\SOFTWARE" >nul && (
-    reg query "HKLM\DC_PE_SOFT\Microsoft\Windows NT\CurrentVersion\Fonts" | findstr /i "segoe"
-    for %%F in ("segoeui.ttf=Segoe UI (TrueType)" "segoeuib.ttf=Segoe UI Bold (TrueType)" "segoeuii.ttf=Segoe UI Italic (TrueType)" "segoeuiz.ttf=Segoe UI Bold Italic (TrueType)" "seguisb.ttf=Segoe UI Semibold (TrueType)" "segoeuisl.ttf=Segoe UI Semilight (TrueType)" "segoeuil.ttf=Segoe UI Light (TrueType)") do (
-        for /f "tokens=1,* delims==" %%a in (%%F) do (
-            if exist "%MNT%\Windows\Fonts\%%a" (
-                reg query "HKLM\DC_PE_SOFT\Microsoft\Windows NT\CurrentVersion\Fonts" /v "%%b" >nul 2>&1 || (
-                    echo Registering %%a as "%%b"
-                    reg add "HKLM\DC_PE_SOFT\Microsoft\Windows NT\CurrentVersion\Fonts" /v "%%b" /t REG_SZ /d "%%a" /f >nul
-                )
-            ) else echo Not in the image: %%a
-        )
+rem --- fonts: WinPE has every Segoe UI face except the regular one (segoeui.ttf), so Windows draws regular text
+rem  in italics. The app loads segoeui.ttf from a Windows on the PC's drives at start, or else uses Segoe UI Semilight
+rem  (Theme.PrepareFonts). Building on your own PC, copy this PC's segoeui.ttf into the image too.
+if not exist "%MNT%\Windows\Fonts\segoeui.ttf" if not defined GITHUB_ACTIONS if exist "%WINDIR%\Fonts\segoeui.ttf" (
+    echo Adding this PC's Segoe UI regular font to the image
+    copy /y "%WINDIR%\Fonts\segoeui.ttf" "%MNT%\Windows\Fonts\" >nul
+    reg load HKLM\DC_PE_SOFT "%MNT%\Windows\System32\config\SOFTWARE" >nul && (
+        reg add "HKLM\DC_PE_SOFT\Microsoft\Windows NT\CurrentVersion\Fonts" /v "Segoe UI (TrueType)" /t REG_SZ /d segoeui.ttf /f >nul
+        reg unload HKLM\DC_PE_SOFT >nul
     )
-    reg unload HKLM\DC_PE_SOFT >nul
 )
 
 rem --- commit and build the ISO ---

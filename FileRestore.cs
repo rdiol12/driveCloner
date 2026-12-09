@@ -164,7 +164,7 @@ namespace DriveCloner
         public FileRestoreForm(string title, List<KeyValuePair<string, string>> roots)
         {
             Text = "Restore files - " + title;
-            Font = new Font("Segoe UI", Ui.Pt(9f));
+            Font = new Font(Theme.FontName, Ui.Pt(9f));
             FormBorderStyle = FormBorderStyle.Sizable;
             MinimizeBox = false; ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;

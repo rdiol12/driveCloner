@@ -177,7 +177,7 @@ namespace DriveCloner
 
         public static Font UiFont(float pt, bool semibold)
         {
-            Font f = new Font("Segoe UI", Ui.Pt(pt));
+            Font f = new Font(Theme.FontName, Ui.Pt(pt));
             if (!semibold) return f;
             Font s = Theme.Semibold(f, Ui.Pt(pt));
             f.Dispose();

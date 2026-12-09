@@ -50,7 +50,7 @@ namespace DriveCloner
         {
             preview = fake != null;
             Text = "Registry & policies";
-            Font = new Font("Segoe UI", Ui.Pt(9f));
+            Font = new Font(Theme.FontName, Ui.Pt(9f));
             StartPosition = FormStartPosition.CenterScreen;
             MinimizeBox = true; MaximizeBox = true;
             ShowInTaskbar = true;

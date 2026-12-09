@@ -426,9 +426,9 @@ namespace DriveCloner
             ShowInTaskbar = false;
             StartPosition = FormStartPosition.Manual;
             KeyPreview = true;
-            Font = new Font("Segoe UI", Ui.Pt(9f));
+            Font = new Font(Theme.FontName, Ui.Pt(9f));
             bold = new Font(Font, FontStyle.Bold);
-            title = new Font("Segoe UI", Ui.Pt(11f), FontStyle.Bold);
+            title = new Font(Theme.FontName, Ui.Pt(11f), FontStyle.Bold);
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, true);
 
             btnWifi.Text = "Connect to Wi-Fi...";

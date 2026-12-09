@@ -643,7 +643,7 @@ namespace DriveCloner
         public SidChangeForm(string root, string current, string proposed, string[] last)
         {
             Text = "New machine SID: the Windows on " + root;
-            Font = new Font("Segoe UI", Ui.Pt(9f));
+            Font = new Font(Theme.FontName, Ui.Pt(9f));
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;

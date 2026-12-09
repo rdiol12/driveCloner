@@ -248,6 +248,42 @@ namespace DriveCloner
             }
         }
 
+        // The family for all regular text. WinPE ships every Segoe UI face except the regular one (segoeui.ttf), so
+        // Windows draws "Segoe UI" text with the italic face. On the rescue USB, PrepareFonts() loads the regular face
+        // from a Windows found on the PC's drives; failing that, text uses Segoe UI Semilight, which WinPE has.
+        public static string FontName = "Segoe UI";
+
+        [DllImport("gdi32.dll", CharSet = CharSet.Unicode)]
+        private static extern int AddFontResourceEx(string file, uint flags, IntPtr reserved);
+
+        // Call once at start, before any window or font is made.
+        public static void PrepareFonts()
+        {
+            try
+            {
+                if (!WinPeBuilder.IsWinPe()) return;
+                // Copied into WinPE's own (RAM) font folder, so the PC's drive is not kept open and stays free to
+                // be backed up, restored or repartitioned.
+                string own = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Fonts), "segoeui.ttf");
+                if (!System.IO.File.Exists(own))
+                    foreach (System.IO.DriveInfo d in System.IO.DriveInfo.GetDrives())
+                    {
+                        try
+                        {
+                            if (d.DriveType != System.IO.DriveType.Fixed || !d.IsReady) continue;
+                            string f = System.IO.Path.Combine(d.RootDirectory.FullName, @"Windows\Fonts\segoeui.ttf");
+                            if (!System.IO.File.Exists(f)) continue;
+                            System.IO.File.Copy(f, own, false);
+                            break;
+                        }
+                        catch (Exception) { }
+                    }
+                if (System.IO.File.Exists(own) && AddFontResourceEx(own, 0, IntPtr.Zero) > 0) return;
+                FontName = "Segoe UI Semilight";
+            }
+            catch (Exception) { }
+        }
+
         // Windows 11 headings are Segoe UI Semibold, not Bold. Full Windows has it; where it is missing (some WinPE builds)
         // this falls back to Bold of the same family.
         private static int semiboldState;   // 0 = not checked, 1 = installed, 2 = missing
@@ -263,7 +299,7 @@ namespace DriveCloner
                 }
                 catch (Exception) { }
             }
-            if (semiboldState == 1 && basis.FontFamily.Name == "Segoe UI") return new Font("Segoe UI Semibold", sizePt, FontStyle.Regular);
+            if (semiboldState == 1 && (basis.FontFamily.Name == "Segoe UI" || basis.FontFamily.Name == "Segoe UI Semilight")) return new Font("Segoe UI Semibold", sizePt, FontStyle.Regular);
             return new Font(basis.FontFamily, sizePt, FontStyle.Bold);
         }
         public static Font Semibold(Font basis) { return Semibold(basis, basis.SizeInPoints); }
