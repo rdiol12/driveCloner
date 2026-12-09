@@ -30,6 +30,13 @@ namespace DriveCloner
             Environment.SetEnvironmentVariable(EnvFlag, "1");
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+            // The desktop must never stop on an error dialog: log it and carry on.
+            Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+            Application.ThreadException += delegate(object s, System.Threading.ThreadExceptionEventArgs e)
+            {
+                try { File.AppendAllText(Path.Combine(Path.GetTempPath(), "DriveCloner-desktop.log"), DateTime.Now.ToString("s") + " " + e.Exception + "\r\n"); }
+                catch (Exception) { }
+            };
             bool openApp = !Array.Exists(args, delegate(string a) { return a.Equals("/noapp", StringComparison.OrdinalIgnoreCase); });
             DesktopForm d = new DesktopForm(openApp);
             Application.Run(d);
@@ -37,7 +44,7 @@ namespace DriveCloner
         }
 
         // Starts a program the way the Start menu / desktop do. Never throws: a failure is shown as a message.
-        public static void Launch(string exe, string args)
+        public static Process Launch(string exe, string args)
         {
             try
             {
@@ -48,12 +55,13 @@ namespace DriveCloner
                 psi.UseShellExecute = false;
                 string dir = Path.GetDirectoryName(exe);
                 psi.WorkingDirectory = string.IsNullOrEmpty(dir) ? Environment.SystemDirectory : dir;
-                Process.Start(psi);
+                return Process.Start(psi);
             }
             catch (Exception ex)
             {
                 MessageBox.Show("Could not start " + Path.GetFileName(exe) + ":\r\n" + ex.Message, "DriveCloner",
                                 MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return null;
             }
         }
 
@@ -83,6 +91,20 @@ namespace DriveCloner
         {
             string p = Path.Combine(Environment.SystemDirectory, file);
             return File.Exists(p) ? p : null;
+        }
+
+        // Brings another program's window to the front. The taskbar never takes the focus itself, so Windows' foreground
+        // lock would refuse a plain SetForegroundWindow: SwitchToThisWindow (what Alt+Tab uses) restores and activates.
+        public static void Activate(IntPtr h)
+        {
+            if (DeskNative.IsIconic(h)) DeskNative.ShowWindow(h, 9 /*SW_RESTORE*/);
+            try { DeskNative.SwitchToThisWindow(h, true); } catch (Exception) { }
+            if (DeskNative.GetForegroundWindow() != h)
+            {
+                DeskNative.keybd_event(0x12 /*VK_MENU*/, 0, 0, UIntPtr.Zero);
+                DeskNative.keybd_event(0x12, 0, 2 /*KEYEVENTF_KEYUP*/, UIntPtr.Zero);
+                DeskNative.SetForegroundWindow(h);
+            }
         }
 
         public static void Power(bool restart)
@@ -283,7 +305,23 @@ namespace DriveCloner
             }
             NetMonitor.Start(this);
             System.Threading.ThreadPool.QueueUserWorkItem(delegate { try { RescueDesktop.Catalog = ToolCatalog.All(null); } catch (Exception) { } });
-            if (openApp) RescueDesktop.Launch(RescueDesktop.AppExe, "");
+            if (openApp)
+            {
+                // Open DriveCloner and give it the focus once its window is up (the desktop itself must not keep it).
+                Process p = RescueDesktop.Launch(RescueDesktop.AppExe, "");
+                if (p != null)
+                {
+                    int tries = 0;
+                    Timer t = new Timer { Interval = 500 };
+                    t.Tick += delegate
+                    {
+                        IntPtr h = IntPtr.Zero;
+                        try { p.Refresh(); h = p.HasExited ? IntPtr.Zero : p.MainWindowHandle; } catch (Exception) { }
+                        if (h != IntPtr.Zero || ++tries > 40) { t.Stop(); t.Dispose(); if (h != IntPtr.Zero) RescueDesktop.Activate(h); }
+                    };
+                    t.Start();
+                }
+            }
         }
 
         // startnet.cmd's console (it waits for this process) - hidden; "Command Prompt" on the desktop opens a fresh one.
@@ -560,28 +598,14 @@ namespace DriveCloner
                 if (b.Wins.Count == 1) { DeskNative.ShowWindow(lastActive, 6 /*SW_MINIMIZE*/); lastActive = IntPtr.Zero; Rebuild(); return; }
                 target = b.Wins[(at + 1) % b.Wins.Count];
             }
-            Activate(target);
+            RescueDesktop.Activate(target);
             lastActive = target;
             Rebuild();
         }
 
-        // Brings another program's window to the front. The taskbar never takes the focus itself, so Windows' foreground
-        // lock would refuse a plain SetForegroundWindow: SwitchToThisWindow (what Alt+Tab uses) restores and activates.
-        private static void Activate(IntPtr h)
-        {
-            if (DeskNative.IsIconic(h)) DeskNative.ShowWindow(h, 9 /*SW_RESTORE*/);
-            try { DeskNative.SwitchToThisWindow(h, true); } catch (Exception) { }
-            if (DeskNative.GetForegroundWindow() != h)
-            {
-                DeskNative.keybd_event(0x12 /*VK_MENU*/, 0, 0, UIntPtr.Zero);
-                DeskNative.keybd_event(0x12, 0, 2 /*KEYEVENTF_KEYUP*/, UIntPtr.Zero);
-                DeskNative.SetForegroundWindow(h);
-            }
-        }
-
         private void ToggleStart()
         {
-            if (start != null && !start.IsDisposed && start.Visible) { start.Close(); return; }
+            if (start != null && !start.IsDisposed && start.Visible) { start.CloseMenu(); return; }
             if ((DateTime.Now - startClosedAt).TotalMilliseconds < 250) return;   // the click that just closed it
             start = new StartMenuForm(this);
             start.FormClosed += delegate { startClosedAt = DateTime.Now; Invalidate(); };
@@ -706,8 +730,9 @@ namespace DriveCloner
             };
             Controls.Add(search);
 
-            Deactivate += delegate { if (!IsDisposed) Close(); };
-            KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) Close(); };
+            // Clicking anywhere else closes it. Closing raises Deactivate again, so only the first request counts.
+            Deactivate += delegate { SafeClose(); };
+            KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Escape) SafeClose(); };
             MouseMove += delegate(object s, MouseEventArgs e) { mouse = e.Location; Invalidate(); };
             MouseLeave += delegate { mouse = new Point(-1, -1); Invalidate(); };
             MouseWheel += delegate(object s, MouseEventArgs e) { scroll = Math.Max(0, scroll - Math.Sign(e.Delta) * Theme.S(48)); Invalidate(); };
@@ -731,7 +756,16 @@ namespace DriveCloner
             });
         }
 
-        private void Go(ToolEntry t) { Close(); RescueDesktop.Launch(t); }
+        public void CloseMenu() { SafeClose(); }
+        private bool closing;
+        private void SafeClose()
+        {
+            if (closing || IsDisposed) return;
+            closing = true;
+            BeginInvoke((MethodInvoker)delegate { if (!IsDisposed) Close(); });
+        }
+
+        private void Go(ToolEntry t) { SafeClose(); RescueDesktop.Launch(t); }
 
         private void OnClick(object sender, MouseEventArgs e)
         {
