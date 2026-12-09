@@ -62,12 +62,16 @@ Two ways, both producing `DriveClonerPE.iso`:
 Either way needs the **Windows ADK** and the **Windows PE add-on**; they're downloaded and installed
 silently the first time (a couple of GB) and reused afterwards. ~8 GB free is recommended.
 
-Then copy `DriveClonerPE.iso` onto your Ventoy drive and boot it — DriveCloner starts automatically
-(close it to drop to a command prompt).
+Then copy `DriveClonerPE.iso` onto your Ventoy drive and boot it. It starts to a Windows 11-style desktop
+(desktop icons, taskbar, a Start menu with the tools by category, Restart / Shut down) with DriveCloner
+open on it. **This PC** opens [Explorer++](https://explorerplusplus.com) (free, GPL v3), which
+`build-winpe.cmd` downloads; set `NOEXPLORERPP=1` to leave it out. Every CI build also boots the ISO in a
+virtual machine and saves screenshots (the `boot-screenshots` artifact).
 
 ### Windows-desktop rescue USB (Win10XPE)
 
-For a rescue USB that looks and works like a small Windows (real Explorer, taskbar, Start menu,
+The normal ISO above already has DriveCloner's own Windows-style desktop. For Microsoft's real Explorer instead
+(taskbar, Start menu,
 Wi-Fi, sound, browser and your tools, in the spirit of Sergei Strelec's WinPE), build it with
 **[Win10XPE](https://win10xpe.sourceforge.io)** and add DriveCloner as a plugin. Win10XPE is a free,
 long-running PE builder that supports Windows 11; it builds from **your own** Windows ISO, so nothing

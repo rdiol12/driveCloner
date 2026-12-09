@@ -176,6 +176,9 @@ namespace DriveCloner
             Text = Title;
             Font = new Font("Segoe UI", Ui.Pt(9f));
             StartPosition = FormStartPosition.CenterScreen;
+            // On a rescue USB without our desktop (/desktop) there is nothing to go back to: fill the screen, and cover
+            // the startnet.cmd console that otherwise ends up on top of (or peeking out behind) the window.
+            if (WinPeBuilder.IsWinPe() && Environment.GetEnvironmentVariable(RescueDesktop.EnvFlag) == null) WindowState = FormWindowState.Maximized;
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception) { }
             // The controls below keep their original coordinates (a 780 x 696 window); at the end they are all moved
             // right / down to make room for the left menu and the header.
@@ -200,7 +203,11 @@ namespace DriveCloner
                 lblPage.Text = tabs.SelectedTab == null ? "" : tabs.SelectedTab.Text;
                 if (tabs.SelectedTab != null && tabs.SelectedTab.Text == ScheduleTitle) RefreshSchedules();
                 if (tabs.SelectedTab != null && tabs.SelectedTab.Text == "Image from a VM" && rbVmHyperV.Checked && !vmsLoaded && job == null)
-                    LoadVms(false);
+                {
+                    // Paint the page first: listing the VMs runs PowerShell and can take a while.
+                    Update();
+                    BeginInvoke((MethodInvoker)delegate { LoadVms(false); });
+                }
             };
 
             bar.SetBounds(12, 344, 660, 22);
@@ -333,6 +340,15 @@ namespace DriveCloner
 
             Shown += delegate
             {
+                // WinPE: startnet.cmd's console otherwise stays in front of the app. Lift the window above it now and
+                // once more a moment later (the console can repaint on top while wpeinit finishes).
+                if (WinPeBuilder.IsWinPe())
+                {
+                    TopMost = true; TopMost = false; Activate();
+                    System.Windows.Forms.Timer front = new System.Windows.Forms.Timer { Interval = 1500 };
+                    front.Tick += delegate { front.Stop(); front.Dispose(); TopMost = true; TopMost = false; Activate(); };
+                    front.Start();
+                }
                 AppendLog("Back up a drive: saves a drive into one file - an exact copy of the whole drive (.vhd), or just Windows, much smaller (.wim).");
                 AppendLog("Restore a backup: puts such a file back onto a drive, opens it to copy single files out, or checks it for damage.");
                 AppendLog("Copy drive to drive: copies every sector of one drive onto another, so the copy boots the same way the original does.");
@@ -4033,6 +4049,13 @@ namespace DriveCloner
 
             rbVmFile.Text = "A virtual disk file (.vhdx / .vhd) from any VM program";
             rbVmFile.SetBounds(240, 6, 494, 22);
+            if (WinPeBuilder.IsWinPe())
+            {
+                // The rescue USB has no Hyper-V (listing VMs there only hangs on PowerShell): start on the disk-file mode.
+                rbVmHyperV.Checked = false;
+                rbVmFile.Checked = true;
+                rbVmHyperV.Enabled = false;
+            }
 
             cbVm.DropDownStyle = ComboBoxStyle.DropDownList;
             cbVm.SetBounds(12, 32, 600, 24);

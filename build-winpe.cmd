@@ -139,13 +139,23 @@ if exist "%DT%\%ARCH%\BCDBoot\bootsect.exe" copy /y "%DT%\%ARCH%\BCDBoot\bootsec
 rem  smartctl.exe + drivedb.h (disk health, smartmontools GPL-2.0) when they are next to this script.
 for %%F in (smartctl.exe drivedb.h smartctl-NOTICE.txt) do if exist "%HERE%%%F" copy /y "%HERE%%%F" "%MNT%\DriveCloner\" >nul
 
+rem  Explorer++ (open-source file manager, GPL v3) for the desktop's "This PC" / "Files": WinPE has no Explorer.
+rem  Downloaded once into "explorerpp-<arch>" next to this script; skipped without internet. Set NOEXPLORERPP=1 to leave it out.
+if not defined NOEXPLORERPP (
+    powershell -NoProfile -ExecutionPolicy Bypass -File "%HERE%pe-builder\get-explorerpp.ps1" -Arch %ARCH% -Dest "%HERE%explorerpp-%ARCH%"
+    if exist "%HERE%explorerpp-%ARCH%\Explorer++.exe" xcopy /e /i /y /q "%HERE%explorerpp-%ARCH%" "%MNT%\DriveCloner\ExplorerPP\" >nul
+)
+
+rem  wpeinit (networking), then the Windows-style desktop (DriveCloner.exe /desktop: taskbar, Start menu, icons; it opens
+rem  DriveCloner itself). The desktop only ends if it fails: then DriveCloner alone, then a console.
 > "%MNT%\Windows\System32\startnet.cmd" echo wpeinit
->> "%MNT%\Windows\System32\startnet.cmd" echo start "DriveCloner" /wait "%%SystemDrive%%\DriveCloner\DriveCloner.exe"
+>> "%MNT%\Windows\System32\startnet.cmd" echo start "DriveCloner desktop" /wait "%%SystemDrive%%\DriveCloner\DriveCloner.exe" /desktop
 rem  ARM64: if the normal exe could not start, try the x64-only build (runs under x64 emulation) when it was supplied.
 if "%ARCH%"=="arm64" if exist "%HERE%DriveCloner-x64.exe" (
     copy /y "%HERE%DriveCloner-x64.exe" "%MNT%\DriveCloner\" >nul
-    >> "%MNT%\Windows\System32\startnet.cmd" echo if errorlevel 1 start "DriveCloner" /wait "%%SystemDrive%%\DriveCloner\DriveCloner-x64.exe"
+    >> "%MNT%\Windows\System32\startnet.cmd" echo if errorlevel 1 start "DriveCloner desktop" /wait "%%SystemDrive%%\DriveCloner\DriveCloner-x64.exe" /desktop
 )
+>> "%MNT%\Windows\System32\startnet.cmd" echo start "DriveCloner" /wait "%%SystemDrive%%\DriveCloner\DriveCloner.exe"
 >> "%MNT%\Windows\System32\startnet.cmd" echo cmd.exe
 
 rem --- inject drivers (NIC / storage) from a "drivers" folder next to this script, if present ---

@@ -13,6 +13,7 @@ on:
       - build-winpe.cmd
       - Build.cmd
       - .github/workflows/build.yml
+      - ci/**
   workflow_dispatch:
 
 permissions:
@@ -113,3 +114,85 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.build.outputs.tag }}
         run: gh release upload "$TAG" DriveClonerPE-arm64.iso DriveCloner-x64.exe --clobber
+
+  # Normal x64 rescue image (DriveClonerPE.iso), the one most PCs boot. Same ADK install as the ARM64 job.
+  x64-iso:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Download the built exes
+        uses: actions/download-artifact@v4
+        with:
+          name: DriveCloner
+
+      - name: Build DriveClonerPE.iso
+        shell: cmd
+        run: |
+          call build-winpe.cmd < nul
+          if errorlevel 1 (echo x64 rescue image build failed. & exit /b 1)
+          if not exist DriveClonerPE.iso (echo DriveClonerPE.iso was not created. & exit /b 1)
+          dir DriveClonerPE.iso
+
+      - name: Upload the ISO as a build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DriveClonerPE-x64
+          path: DriveClonerPE.iso
+          if-no-files-found: error
+
+      - name: Add the ISO to the Release (push to main only)
+        if: github.event_name == 'push' && needs.build.outputs.tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+        run: gh release upload "$TAG" DriveClonerPE.iso --clobber
+
+  # Boots the x64 rescue ISO in a virtual machine (QEMU + UEFI firmware, KVM) and saves real screenshots of the
+  # boot and of DriveCloner running inside WinPE (artifact "boot-screenshots"). Fails if the screen never settles,
+  # so a rescue image that no longer boots is caught on every build.
+  boot-test:
+    needs: x64-iso
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Download the x64 ISO
+        uses: actions/download-artifact@v4
+        with:
+          name: DriveClonerPE-x64
+
+      - name: Install QEMU and UEFI firmware, enable KVM
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q qemu-system-x86 qemu-utils ovmf
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm || true
+          ls -l /dev/kvm || echo "no KVM - the VM runs in slow emulation"
+
+      - name: Boot the ISO (UEFI) and take screenshots
+        run: python3 ci/boot-screenshots.py DriveClonerPE.iso shots/uefi --steps ci/boot-steps.json
+
+      - name: Boot the ISO (legacy BIOS) and take screenshots
+        if: always()
+        run: python3 ci/boot-screenshots.py DriveClonerPE.iso shots/bios --bios
+
+      - name: Print the screenshots into the log (base64, for tools that cannot download artifacts)
+        if: always()
+        run: |
+          for f in $(find shots -name '*.png' | sort); do
+            echo "::group::$f"; echo "PNG-BEGIN $f"; base64 -w0 "$f"; echo; echo "PNG-END $f"; echo "::endgroup::"
+          done
+
+      - name: Upload the screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-screenshots
+          path: shots/

@@ -11,3 +11,6 @@
 
 # Remote access settings (contain the rescue password) and the downloaded TightVNC / OpenSSH
 remote-tools/
+
+# Explorer++ downloaded by build-winpe.cmd
+explorerpp-*/

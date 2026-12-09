@@ -75,6 +75,10 @@ namespace DriveCloner
                 try { ToolCatalog.BuildStartMenu(null); return 0; } catch (Exception) { return 1; }
             }
 
+            // "/desktop": the rescue USB's Windows-style desktop (taskbar, Start menu, icons). startnet.cmd starts it.
+            if (Array.Exists(args, delegate(string a) { return a.Equals("/desktop", StringComparison.OrdinalIgnoreCase); }))
+                return RescueDesktop.Run(args);
+
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
 
