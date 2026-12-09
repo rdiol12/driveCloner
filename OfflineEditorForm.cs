@@ -50,7 +50,7 @@ namespace DriveCloner
         {
             preview = fake != null;
             Text = "Registry & policies";
-            Font = new Font("Segoe UI", Ui.Pt(9f));
+            Font = new Font(Theme.FontName, Ui.Pt(9f));
             StartPosition = FormStartPosition.CenterScreen;
             MinimizeBox = true; MaximizeBox = true;
             ShowInTaskbar = true;
@@ -1306,9 +1306,9 @@ namespace DriveCloner
                 c1.SetBounds(0, y + S(42), p.Width, half);
                 chList.SetBounds(S(4), S(4), c1.Width - S(8), c1.Height - S(8));
                 int y2 = c1.Bottom + S(18);
-                h2.SetBounds(0, y2 + S(6), S(400), S(24));
+                h2.SetBounds(0, y2 + S(6), h2.PreferredWidth + S(4), S(24));
                 bkRestore.SetBounds(p.Width - S(190), y2, S(190), S(32));
-                bkNote.SetBounds(S(250), y2 + S(8), bkRestore.Left - S(262), S(22));
+                bkNote.SetBounds(h2.Right + S(12), y2 + S(9), Math.Max(0, bkRestore.Left - h2.Right - S(24)), S(22));
                 c2.SetBounds(0, y2 + S(42), p.Width, p.Height - y2 - S(42));
                 bkList.SetBounds(S(4), S(4), c2.Width - S(8), c2.Height - S(8));
             };

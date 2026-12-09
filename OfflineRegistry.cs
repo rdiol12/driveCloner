@@ -550,13 +550,34 @@ namespace DriveCloner
 
     internal sealed class RegBackup
     {
+        // A name a person understands for a saved file: "Computer policies" rather than "Registry.pol" twice.
+        static string Friendly(string rel)
+        {
+            string f = Path.GetFileName(rel), low = rel.ToLowerInvariant().Replace('/', '\\');
+            if (f.Equals("Registry.pol", StringComparison.OrdinalIgnoreCase))
+                return low.Contains("\\user\\") ? "User policies" : "Computer policies";
+            if (f.Equals("gpt.ini", StringComparison.OrdinalIgnoreCase)) return "Policy version";
+            if (f.Equals("NTUSER.DAT", StringComparison.OrdinalIgnoreCase) || f.Equals("UsrClass.dat", StringComparison.OrdinalIgnoreCase))
+            {
+                string[] parts = low.Split('\\');
+                int u = Array.IndexOf(parts, "users");
+                string who = u >= 0 && u + 1 < parts.Length ? rel.Replace('/', '\\').Split('\\')[u + 1] : "user";
+                return f.Equals("NTUSER.DAT", StringComparison.OrdinalIgnoreCase) ? who + " (user)" : who + " (file types)";
+            }
+            return f;
+        }
+
         public string Dir, Root;
         public DateTime Time;
         public readonly List<string[]> Items = new List<string[]>();   // {"hive"|"file", relative original path, backup file name or ""}
         public string Describe()
         {
             List<string> names = new List<string>();
-            foreach (string[] i in Items) names.Add(Path.GetFileName(i[1]));
+            foreach (string[] i in Items)
+            {
+                string n = Friendly(i[1]);
+                if (!names.Contains(n)) names.Add(n);
+            }
             return string.Join(", ", names.ToArray());
         }
     }

@@ -112,7 +112,7 @@ namespace DriveCloner
         private DiskGate(DiskInfo disk, string heading, string details, string title, string okText)
         {
             Text = title ?? "Confirm - this erases a drive";
-            Font = new Font("Segoe UI", Ui.Pt(9f));
+            Font = new Font(Theme.FontName, Ui.Pt(9f));
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
@@ -192,7 +192,7 @@ namespace DriveCloner
         private TypedConfirm(string title, string text, string word)
         {
             Text = title;
-            Font = new Font("Segoe UI", Ui.Pt(9f));
+            Font = new Font(Theme.FontName, Ui.Pt(9f));
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;

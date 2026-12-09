@@ -174,7 +174,7 @@ namespace DriveCloner
         public MainForm()
         {
             Text = Title;
-            Font = new Font("Segoe UI", Ui.Pt(9f));
+            Font = new Font(Theme.FontName, Ui.Pt(9f));
             StartPosition = FormStartPosition.CenterScreen;
             // On a rescue USB without our desktop (/desktop) there is nothing to go back to: fill the screen, and cover
             // the startnet.cmd console that otherwise ends up on top of (or peeking out behind) the window.
@@ -294,7 +294,7 @@ namespace DriveCloner
             nav.SelectedChanged += delegate { if (nav.SelectedIndex < tabs.TabPages.Count) tabs.SelectedIndex = nav.SelectedIndex; };
 
             lblPage.SetBounds(NavW + 12, 8, 440, 34);
-            lblPage.Font = Theme.Semibold(new Font("Segoe UI", Ui.Pt(15f)));
+            lblPage.Font = Theme.Semibold(new Font(Theme.FontName, Ui.Pt(15f)));
             lblPage.TextAlign = ContentAlignment.MiddleLeft;
             lblPage.UseMnemonic = false;   // "Recovery & Accounts", not "Recovery _Accounts"
             lblPage.Text = "Home";

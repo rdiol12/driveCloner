@@ -28,7 +28,7 @@ namespace DriveCloner
         public EraseConfirm(string heading, string details)
         {
             Text = "Confirm - this erases a drive";
-            Font = new Font("Segoe UI", Ui.Pt(9f));
+            Font = new Font(Theme.FontName, Ui.Pt(9f));
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             MinimizeBox = false;
@@ -167,7 +167,7 @@ namespace DriveCloner
         {
             this.users = users;
             Text = "Offline password reset - " + driveRoot;
-            Font = new Font("Segoe UI", Ui.Pt(9f));
+            Font = new Font(Theme.FontName, Ui.Pt(9f));
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
@@ -234,7 +234,7 @@ namespace DriveCloner
         public ProvisionForm(ProvisionOptions o)
         {
             Text = "Deployment settings (answer file, first-boot tasks, drivers)";
-            Font = new Font("Segoe UI", Ui.Pt(9f));
+            Font = new Font(Theme.FontName, Ui.Pt(9f));
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;
@@ -350,7 +350,7 @@ namespace DriveCloner
         public ImageLibraryForm(string startFolder)
         {
             Text = "Image library";
-            Font = new Font("Segoe UI", Ui.Pt(9f));
+            Font = new Font(Theme.FontName, Ui.Pt(9f));
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false; MinimizeBox = false; ShowInTaskbar = false;
             StartPosition = FormStartPosition.CenterParent;

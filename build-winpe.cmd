@@ -189,6 +189,18 @@ if exist "%HERE%remote-tools\rescue-remote.ps1" if exist "%HERE%remote-tools\rem
     powershell -NoProfile -ExecutionPolicy Bypass -File "%HERE%remote-tools\rescue-remote.ps1" -Prepare "%MNT%"
 )
 
+rem --- fonts: WinPE has every Segoe UI face except the regular one (segoeui.ttf), so Windows draws regular text
+rem  in italics. The app loads segoeui.ttf from a Windows on the PC's drives at start, or else uses Segoe UI Semilight
+rem  (Theme.PrepareFonts). Building on your own PC, copy this PC's segoeui.ttf into the image too.
+if not exist "%MNT%\Windows\Fonts\segoeui.ttf" if not defined GITHUB_ACTIONS if exist "%WINDIR%\Fonts\segoeui.ttf" (
+    echo Adding this PC's Segoe UI regular font to the image
+    copy /y "%WINDIR%\Fonts\segoeui.ttf" "%MNT%\Windows\Fonts\" >nul
+    reg load HKLM\DC_PE_SOFT "%MNT%\Windows\System32\config\SOFTWARE" >nul && (
+        reg add "HKLM\DC_PE_SOFT\Microsoft\Windows NT\CurrentVersion\Fonts" /v "Segoe UI (TrueType)" /t REG_SZ /d segoeui.ttf /f >nul
+        reg unload HKLM\DC_PE_SOFT >nul
+    )
+)
+
 rem --- commit and build the ISO ---
 dism /Unmount-Image /MountDir:"%MNT%" /Commit || (echo unmount failed & pause & exit /b 1)
 if exist "%ISO%" del "%ISO%"
