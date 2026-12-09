@@ -30,10 +30,10 @@ namespace DriveCloner
     internal static class ToolCatalog
     {
         public const string Backup = "Backup & Restore", Disks = "Disk Tools", Accounts = "Passwords & Accounts",
-                            Network = "Network & Remote", Boot = "Boot & Recovery", Drivers = "Drivers", Utilities = "Utilities";
+                            Network = "Network & Remote", Boot = "Boot & Recovery", Settings = "Registry & Settings", Drivers = "Drivers", Utilities = "Utilities";
 
         // Display order. A category that is not here (from tools-menu.txt) is shown after these.
-        public static readonly string[] Categories = { Backup, Disks, Accounts, Network, Boot, Drivers, Utilities };
+        public static readonly string[] Categories = { Backup, Disks, Accounts, Network, Boot, Settings, Drivers, Utilities };
 
         public static Color CategoryColor(string c)
         {
@@ -45,6 +45,7 @@ namespace DriveCloner
                 case Network: return Icons.Blue;
                 case Boot: return Icons.Pink;
                 case Drivers: return Icons.Teal;
+                case Settings: return Icons.Blue;
                 default: return Icons.Slate;
             }
         }
@@ -59,6 +60,7 @@ namespace DriveCloner
                 case Network: return "globe";
                 case Boot: return "usb";
                 case Drivers: return "chip";
+                case Settings: return "registry";
                 default: return "tools";
             }
         }
@@ -94,6 +96,11 @@ namespace DriveCloner
             l.Add(Feature(Boot, "Repair Legacy (MBR) boot", "usb", Icons.Pink, "click:Set / repair Legacy (MBR) boot...", "Rewrite the boot code of an MBR disk"));
             l.Add(Feature(Boot, "Repair Windows startup", "usb", Icons.Pink, "click:Repair Windows startup...", "Fix a Windows that no longer starts"));
             l.Add(Feature(Boot, "Restore WIM to a VHDX", "vm", Icons.Teal, "click:Restore WIM to a bootable VHDX (for a VM)...", "Boot a backup in a VM"));
+            l.Add(Feature(Settings, "Quick fixes", "wand", Icons.Blue, "action:quickfixes", "One-switch repairs for the installed Windows"));
+            l.Add(Feature(Settings, "Group Policy editor", "policy", Icons.Blue, "action:gpedit", "gpedit for the installed Windows, Home too"));
+            l.Add(Feature(Settings, "Registry editor", "registry", Icons.Blue, "action:regedit", "Edit the installed Windows' registry, with undo"));
+            l.Add(Feature(Settings, "Services & drivers", "services", Icons.Blue, "action:services", "Turn off a service or driver that breaks startup"));
+            l.Add(Feature(Settings, "Startup apps", "startup", Icons.Blue, "action:startupapps", "Stop programs, and malware, starting with Windows"));
             l.Add(Feature(Drivers, "Driver pack", "chip", Icons.Teal, "click:Driver pack...", "Drivers for almost any PC, loaded at boot"));
             l.Add(Feature(Drivers, "Load network drivers", "netcard", Icons.Teal, "action:loaddrivers", "Borrow this PC's network drivers"));
             l.Add(Feature(Utilities, "Other DriveCloner tools", "tools", Icons.Slate, "page:Tools", "Checksums, conversions and more"));
@@ -146,7 +153,7 @@ namespace DriveCloner
             add(Boot, "Startup repair (bootrec)", "cmd.exe", "/k echo bootrec /fixmbr  /fixboot  /rebuildbcd   -   bcdboot C:\\Windows", "Boot repair commands");
             add(Utilities, "Command Prompt", "cmd.exe", "/k cd /d %SystemDrive%\\", "");
             add(Utilities, "PowerShell", @"WindowsPowerShell\v1.0\powershell.exe", "-NoLogo", "");
-            add(Utilities, "Registry Editor", "regedit.exe", "", "File > Load Hive opens another Windows' registry");
+            add(Utilities, "Regedit (Microsoft)", "regedit.exe", "", "Windows' own registry editor");
             add(Utilities, "Notepad", "notepad.exe", "", "");
             add(Utilities, "Task Manager", "taskmgr.exe", "", "");
             return l;

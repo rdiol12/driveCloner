@@ -75,6 +75,10 @@ namespace DriveCloner
                 try { ToolCatalog.BuildStartMenu(null); return 0; } catch (Exception) { return 1; }
             }
 
+            // "/offreg-selftest <Windows root> <log>": end-to-end check of the offline registry & policy editor (CI).
+            if (Array.Exists(args, delegate(string a) { return a.Equals("/offreg-selftest", StringComparison.OrdinalIgnoreCase); }))
+                return OfflineSelfTest.RunCli(args);
+
             // "/desktop": the rescue USB's Windows-style desktop (taskbar, Start menu, icons). startnet.cmd starts it.
             if (Array.Exists(args, delegate(string a) { return a.Equals("/desktop", StringComparison.OrdinalIgnoreCase); }))
                 return RescueDesktop.Run(args);
@@ -100,6 +104,14 @@ namespace DriveCloner
                         "DriveCloner", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return 1;
                 }
+            }
+
+            // The registry & policy tools from the Start menu open on their own, without the main window.
+            foreach (string a in args)
+            {
+                if (!a.StartsWith("/open:", StringComparison.OrdinalIgnoreCase)) continue;
+                int editorPage = OfflineEditorForm.PageFor(a.Substring(6).Trim('"'));
+                if (editorPage >= 0) { Application.Run(new OfflineEditorForm(editorPage)); return 0; }
             }
 
             MainForm main = new MainForm();
