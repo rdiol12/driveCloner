@@ -270,6 +270,12 @@ namespace DriveCloner
                 Rectangle s = Screen.PrimaryScreen.Bounds;
                 DeskNative.RECT r = new DeskNative.RECT { Left = s.Left, Top = s.Top, Right = s.Right, Bottom = s.Bottom - taskbar.Height };
                 DeskNative.SystemParametersInfo(0x2F /*SPI_SETWORKAREA*/, 0, ref r, 2 /*SPIF_SENDCHANGE*/);
+                // Minimized windows live on the taskbar only (without a shell Windows parks them as small title bars).
+                DeskNative.MINIMIZEDMETRICS mm = new DeskNative.MINIMIZEDMETRICS();
+                mm.cbSize = (uint)Marshal.SizeOf(typeof(DeskNative.MINIMIZEDMETRICS));
+                DeskNative.SystemParametersInfo(0x2B /*SPI_GETMINIMIZEDMETRICS*/, mm.cbSize, ref mm, 0);
+                mm.iArrange |= 0x0008;   // ARW_HIDE
+                DeskNative.SystemParametersInfo(0x2C /*SPI_SETMINIMIZEDMETRICS*/, mm.cbSize, ref mm, 2);
                 HideConsoles();
                 Timer t = new Timer { Interval = 2500 };
                 t.Tick += delegate { t.Stop(); t.Dispose(); HideConsoles(); };
@@ -554,10 +560,23 @@ namespace DriveCloner
                 if (b.Wins.Count == 1) { DeskNative.ShowWindow(lastActive, 6 /*SW_MINIMIZE*/); lastActive = IntPtr.Zero; Rebuild(); return; }
                 target = b.Wins[(at + 1) % b.Wins.Count];
             }
-            if (DeskNative.IsIconic(target)) DeskNative.ShowWindow(target, 9 /*SW_RESTORE*/);
-            DeskNative.SetForegroundWindow(target);
+            Activate(target);
             lastActive = target;
             Rebuild();
+        }
+
+        // Brings another program's window to the front. The taskbar never takes the focus itself, so Windows' foreground
+        // lock would refuse a plain SetForegroundWindow: SwitchToThisWindow (what Alt+Tab uses) restores and activates.
+        private static void Activate(IntPtr h)
+        {
+            if (DeskNative.IsIconic(h)) DeskNative.ShowWindow(h, 9 /*SW_RESTORE*/);
+            try { DeskNative.SwitchToThisWindow(h, true); } catch (Exception) { }
+            if (DeskNative.GetForegroundWindow() != h)
+            {
+                DeskNative.keybd_event(0x12 /*VK_MENU*/, 0, 0, UIntPtr.Zero);
+                DeskNative.keybd_event(0x12, 0, 2 /*KEYEVENTF_KEYUP*/, UIntPtr.Zero);
+                DeskNative.SetForegroundWindow(h);
+            }
         }
 
         private void ToggleStart()
@@ -866,6 +885,12 @@ namespace DriveCloner
         [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int cx, int cy, uint flags);
         [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, ref RECT r, uint winIni);
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
+        [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr h, bool altTab);
+        [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
+        [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, ref MINIMIZEDMETRICS m, uint winIni);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct MINIMIZEDMETRICS { public uint cbSize; public int iWidth, iHorzGap, iVertGap, iArrange; }
         [DllImport("shell32.dll", CharSet = CharSet.Unicode)] public static extern uint ExtractIconEx(string file, int index, IntPtr[] large, IntPtr[] small, uint n);
         [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
         [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);

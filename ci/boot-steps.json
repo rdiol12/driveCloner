@@ -7,5 +7,8 @@
  {"keys": ["esc"], "wait": 1},
  {"click": [46, 140], "double": true, "wait": 5, "shot": "this-pc"},
  {"click": [590, 776], "wait": 3, "shot": "app-from-taskbar"},
- {"click": [70, 137], "wait": 4, "shot": "app-all-tools"}
+ {"click": [214, 145], "wait": 4, "shot": "app-all-tools"},
+ {"click": [542, 776], "wait": 2},
+ {"click": [956, 708], "wait": 2, "shot": "power-menu"},
+ {"keys": ["esc"], "wait": 1}
 ]
