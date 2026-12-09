@@ -541,12 +541,9 @@ namespace DriveCloner
         // the window lives on the taskbar only, as in Windows.
         private static void ParkMinimized(IntPtr h)
         {
-            DeskNative.WINDOWPLACEMENT wp = new DeskNative.WINDOWPLACEMENT();
-            wp.length = (uint)Marshal.SizeOf(typeof(DeskNative.WINDOWPLACEMENT));
-            if (!DeskNative.GetWindowPlacement(h, ref wp) || wp.ptMinPosition.X <= -30000) return;
-            wp.ptMinPosition = new Point(-32000, -32000);
-            wp.flags |= 1;   // WPF_SETMINPOSITION
-            DeskNative.SetWindowPlacement(h, ref wp);
+            DeskNative.RECT r;
+            if (!DeskNative.GetWindowRect(h, out r) || r.Left <= -30000) return;
+            DeskNative.SetWindowPos(h, IntPtr.Zero, -32000, -32000, 0, 0, 0x0001 | 0x0004 | 0x0010);   // NOSIZE | NOZORDER | NOACTIVATE
         }
 
         private static string ProcessPath(uint pid)
@@ -938,6 +935,7 @@ namespace DriveCloner
 
         [StructLayout(LayoutKind.Sequential)]
         public struct WINDOWPLACEMENT { public uint length, flags, showCmd; public Point ptMinPosition, ptMaxPosition; public RECT rcNormalPosition; }
+        [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
         [DllImport("user32.dll")] public static extern bool GetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT wp);
         [DllImport("user32.dll")] public static extern bool SetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT wp);
 
