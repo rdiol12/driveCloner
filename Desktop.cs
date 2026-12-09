@@ -467,7 +467,7 @@ namespace DriveCloner
         private readonly DesktopForm desktop;
         private readonly List<DeskShortcut> pins = new List<DeskShortcut>();
         private List<Btn> btns = new List<Btn>();
-        private readonly Timer tick = new Timer { Interval = 1000 };
+        private readonly Timer tick = new Timer { Interval = 500 };
         private readonly Font clockFont;
         private int hover = -1;
         private StartMenuForm start;
@@ -530,10 +530,23 @@ namespace DriveCloner
                 if (DeskNative.GetWindowTextLength(h) == 0) return true;
                 uint pid; DeskNative.GetWindowThreadProcessId(h, out pid);
                 if (pid == myPid) return true;
+                if (DeskNative.IsIconic(h)) ParkMinimized(h);
                 l.Add(new KeyValuePair<IntPtr, string>(h, ProcessPath(pid)));
                 return true;
             }, IntPtr.Zero);
             return l;
+        }
+
+        // Without Explorer, Windows draws a minimized window as a small title bar at the bottom left. Move that off screen:
+        // the window lives on the taskbar only, as in Windows.
+        private static void ParkMinimized(IntPtr h)
+        {
+            DeskNative.WINDOWPLACEMENT wp = new DeskNative.WINDOWPLACEMENT();
+            wp.length = (uint)Marshal.SizeOf(typeof(DeskNative.WINDOWPLACEMENT));
+            if (!DeskNative.GetWindowPlacement(h, ref wp) || wp.ptMinPosition.X <= -30000) return;
+            wp.ptMinPosition = new Point(-32000, -32000);
+            wp.flags |= 1;   // WPF_SETMINPOSITION
+            DeskNative.SetWindowPlacement(h, ref wp);
         }
 
         private static string ProcessPath(uint pid)
@@ -922,6 +935,11 @@ namespace DriveCloner
         [DllImport("user32.dll")] public static extern void SwitchToThisWindow(IntPtr h, bool altTab);
         [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte scan, uint flags, UIntPtr extra);
         [DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint action, uint param, ref MINIMIZEDMETRICS m, uint winIni);
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct WINDOWPLACEMENT { public uint length, flags, showCmd; public Point ptMinPosition, ptMaxPosition; public RECT rcNormalPosition; }
+        [DllImport("user32.dll")] public static extern bool GetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT wp);
+        [DllImport("user32.dll")] public static extern bool SetWindowPlacement(IntPtr h, ref WINDOWPLACEMENT wp);
 
         [StructLayout(LayoutKind.Sequential)]
         public struct MINIMIZEDMETRICS { public uint cbSize; public int iWidth, iHorzGap, iVertGap, iArrange; }
