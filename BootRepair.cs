@@ -547,7 +547,9 @@ namespace DriveCloner
             foreach (WinInstall w in order)
                 p.Steps.Add((w == o.Default ? "Add " + w.Short + " as the DEFAULT" : "Add " + w.Short) + " to the boot menu (bcdboot /f " + p.Firmware + ").");
             if (!d.Gpt) p.Steps.Add("Rewrite the master boot record and boot sector code (bootsect /nt60 /mbr).");
-            if (d.Gpt && scan.Firmware == "UEFI") p.Notes.Add("bcdboot also puts \"Windows Boot Manager\" back at the top of the PC's UEFI boot list.");
+            // bcdboot /s (always used here) leaves the firmware boot list alone - checked in CI - and writes \EFI\Boot\bootx64.efi,
+            // which UEFI firmware starts from a disk with no boot entry of its own.
+            if (d.Gpt && scan.Firmware == "UEFI") p.Notes.Add("The PC's boot list in its firmware is not changed. If the PC does not start Windows by itself, pick the disk (or \"Windows Boot Manager\") in its boot menu once.");
             if (o.Entries.Count > 1) p.Notes.Add("With " + o.Entries.Count + " systems in the menu, the PC shows a choice for 10 seconds at every start.");
             return p;
         }
