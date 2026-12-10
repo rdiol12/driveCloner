@@ -214,7 +214,8 @@ namespace DriveCloner
             foreach (PmPart p in parts)
             {
                 if (p.Offset - cur >= MinGap) into.Add(new PmPart { IsFree = true, InExtended = inExt, Offset = cur, Size = p.Offset - cur });
-                cur = Math.Max(cur, p.Offset + p.Size);
+                // a logical drive after another one needs room for its own extended boot record (EBR) in front
+                cur = Math.Max(cur, p.Offset + p.Size + (inExt ? MB : 0));
             }
             if (end - cur >= MinGap) into.Add(new PmPart { IsFree = true, InExtended = inExt, Offset = cur, Size = end - cur });
         }

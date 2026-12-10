@@ -450,9 +450,35 @@ namespace DriveCloner
             problems = new List<string>();
             string done;
             try { done = BootRepair.Run(j, scan, o, plan, problems); }
-            finally { foreach (string h in j.History()) log("        | " + h); }
+            catch (Exception)
+            {
+                foreach (string h in j.History()) log("        | " + h);
+                Diagnose(o);
+                throw;
+            }
+            foreach (string h in j.History()) log("        | " + h);
             foreach (string p in problems) log("      problem: " + p);
             return done;
+        }
+
+        // After a failed repair: bcdboot again, verbose, into the disk's EFI partition, to see what it trips over.
+        private static void Diagnose(BootOptions o)
+        {
+            try
+            {
+                DiskInfo di = Inventory.Find(o.Disk.Info.Number);
+                BootScan sc; BootDisk bd = ScanFor(di.Number, out sc);
+                if (bd == null || bd.Esp == null) { log("      (no EFI partition to diagnose on)"); return; }
+                Look(di.Number, bd.Esp.Number, delegate(char l)
+                {
+                    StringBuilder o2 = new StringBuilder();
+                    int rc = Proc.Run(Path.Combine(Environment.SystemDirectory, "bcdboot.exe"), "\"" + o.Default.Root + "Windows\" /s " + l + ": /f UEFI /v", null, null, o2);
+                    log("      bcdboot /v again -> " + rc);
+                    foreach (string line in o2.ToString().Split('\n')) if (line.Trim().Length > 0) log("        bcdboot: " + line.TrimEnd());
+                    return 0;
+                });
+            }
+            catch (Exception ex) { log("      diagnose failed: " + ex.Message); }
         }
 
         private static string FirmwareOrder()
