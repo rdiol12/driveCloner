@@ -442,7 +442,8 @@ namespace DriveCloner
             Directory.CreateDirectory(Path.Combine(dst, @"System32\config"));
             Directory.CreateDirectory(Path.Combine(dst, @"System32\en-US"));
             foreach (string file in new string[] { "winload.efi", "winload.exe", "ntoskrnl.exe", "bcdboot.exe", @"config\BCD-Template", "bootstr.dll", @"en-US\bootstr.dll.mui" })
-                File.Copy(Path.Combine(src, @"System32\" + file), Path.Combine(dst, @"System32\" + file), true);
+                if (File.Exists(Path.Combine(src, @"System32\" + file))) File.Copy(Path.Combine(src, @"System32\" + file), Path.Combine(dst, @"System32\" + file), true);
+                else log("      (no " + file + " on this PC)");
             File.Copy(hive, Path.Combine(dst, @"System32\config\SYSTEM"), true);
         }
 
