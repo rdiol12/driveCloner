@@ -262,7 +262,7 @@ namespace DriveCloner
             upRevert.Enabled = ok;
             drvRemove.Enabled = ok && drvList.Selected != null;
             CrashDump c0 = crashList.Selected == null ? null : crashList.Selected.Tag as CrashDump;
-            crashOff.Enabled = ok && c0 != null && c0.Culprit.Length > 0 && !c0.CulpritIsMicrosoft;
+            crashOff.Enabled = ok && c0 != null && c0.CulpritIsThirdParty;
             if (preview) { btnRescan.Enabled = true; cboWin.Enabled = true; }
         }
 
@@ -562,7 +562,7 @@ namespace DriveCloner
                 string by = c.Culprit.Length == 0 ? (c.Readable ? "Not known" : "Could not read this dump")
                     : c.Culprit + (c.CulpritCompany.Length > 0 ? " (" + Company(c.CulpritCompany) + ")" : "");
                 FlatRow r = new FlatRow(c, When(c.Time), c.Readable ? c.Name : "Unreadable dump", by) { Icon = "error" };
-                if (c.Culprit.Length > 0 && !c.CulpritIsMicrosoft) r.Color(2, Theme.Bad);
+                if (c.CulpritIsThirdParty) r.Color(2, Theme.Bad);
                 rows.Add(r);
             }
             crashList.EmptyText = "This Windows has no crash dumps. It saves one each time it crashes with a blue screen, " +
@@ -587,11 +587,11 @@ namespace DriveCloner
             crashTitle.Text = c.Readable ? c.Name + "  (" + c.CodeText + ")" : System.IO.Path.GetFileName(c.Path);
             crashText.Text = !c.Readable ? "This file is not a Windows crash dump, or it is damaged."
                 : c.Meaning + (c.Culprit.Length == 0 ? ""
-                : c.CulpritIsMicrosoft || c.CulpritCompany.Length == 0
+                : !c.CulpritIsThirdParty
                     ? " It points to " + c.Culprit + ", a Windows file, which usually means another driver or the hardware caused it."
                     : " It points to " + c.Culprit + " from " + c.CulpritCompany + ". Install that company's newest driver, or turn it off to start Windows.");
             crashMore.Text = c.Path + "  ·  " + ToolStore.Size(c.Size) + (c.Readable ? "  ·  parameters " + Hex(c.Params[0]) + ", " + Hex(c.Params[1]) + ", " + Hex(c.Params[2]) + ", " + Hex(c.Params[3]) : "");
-            crashOff.Visible = c.Culprit.Length > 0 && !c.CulpritIsMicrosoft;
+            crashOff.Visible = c.CulpritIsThirdParty;
             Enable();
         }
 

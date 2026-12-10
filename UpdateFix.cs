@@ -41,7 +41,15 @@ namespace DriveCloner
     {
         public string Inf = "", Original = "", Class = "", Provider = "", Version = "", Path = "";
         public DateTime? Added, Dated;
-        public string Title { get { return Provider.Length > 0 ? Provider + " " + ClassText.ToLowerInvariant() + " driver" : Original; } }
+        public string Title
+        {
+            get
+            {
+                if (Provider.Length == 0) return Original;
+                string c = ClassText;
+                return Provider + " " + (c != Class ? c.ToLowerInvariant() : c) + " driver";   // "NVIDIA graphics driver", "Microsoft RDMA driver"
+            }
+        }
         public string ClassText { get { return UpdateFix.ClassName(Class); } }
     }
 
@@ -66,6 +74,8 @@ namespace DriveCloner
         public string Name { get { return UpdateFix.BugCheckName(Code); } }
         public string Meaning { get { return UpdateFix.BugCheckMeaning(Code); } }
         public bool CulpritIsMicrosoft { get { return CulpritCompany.IndexOf("Microsoft", StringComparison.OrdinalIgnoreCase) >= 0; } }
+        // A driver from another company: the one worth turning off or updating.
+        public bool CulpritIsThirdParty { get { return Culprit.Length > 0 && CulpritCompany.Length > 0 && !CulpritIsMicrosoft; } }
     }
 
     // One line of "What happened".
@@ -433,6 +443,9 @@ namespace DriveCloner
                 for (int i = 0; i < 4; i++) d.Params[i] = BitConverter.ToUInt32(b, 0x24 + 4 * i);
             }
             d.Readable = true;
+            // Started by a person (keyboard, tool, power button held): no driver is to blame.
+            uint plain = d.Code & 0x0FFFFFFF;
+            if (plain == 0xE2 || plain == 0x1C8 || plain == 0xDEADDEAD) { try { FindCulprit(b, d, x64, companyOf); } catch (Exception) { } d.Culprit = ""; d.CulpritCompany = ""; return; }
             try { FindCulprit(b, d, x64, companyOf); } catch (Exception) { }
         }
 
@@ -681,9 +694,9 @@ namespace DriveCloner
                 string svc = D(data, "param1");
                 switch (id)
                 {
-                    case 7026: t.Kind = "service"; t.Severity = 2; t.Text = "Drivers failed to load at startup"; t.Detail = svc; return t;
-                    case 7000: t.Kind = "service"; t.Severity = 1; t.Text = "A service did not start: " + svc; t.Detail = D(data, "param2"); return t;
-                    case 7023: t.Kind = "service"; t.Severity = 1; t.Text = "A service stopped with an error: " + svc; t.Detail = D(data, "param2"); return t;
+                    case 7026: t.Kind = "service"; t.Severity = 1; t.Text = "Drivers failed to load at startup"; t.Detail = OneLine(svc); return t;
+                    case 7000: t.Kind = "service"; t.Severity = 1; t.Text = "A service did not start: " + svc; t.Detail = ErrorText(D(data, "param2")); return t;
+                    case 7023: t.Kind = "service"; t.Severity = 1; t.Text = "A service stopped with an error: " + svc; t.Detail = ErrorText(D(data, "param2")); return t;
                     case 7031: case 7034: t.Kind = "service"; t.Severity = 1; t.Text = "A service crashed: " + svc; return t;
                 }
                 return null;
@@ -711,6 +724,24 @@ namespace DriveCloner
             return null;
         }
 
+        private static string OneLine(string s)
+        {
+            List<string> parts = new List<string>();
+            foreach (string p in s.Split('\r', '\n')) if (p.Trim().Length > 0) parts.Add(p.Trim());
+            return string.Join(", ", parts.ToArray());
+        }
+
+        // "%%2" in an event is Windows error 2: its text from this (rescue) Windows.
+        private static string ErrorText(string s)
+        {
+            int n;
+            if (s.StartsWith("%%") && int.TryParse(s.Substring(2), NumberStyles.Integer, CultureInfo.InvariantCulture, out n))
+            {
+                try { return new System.ComponentModel.Win32Exception(n).Message; } catch (Exception) { return "Error " + n; }
+            }
+            return s;
+        }
+
         private static string ErrorSuffix(string code) { return code.Length > 0 ? " (error " + code + ")" : ""; }
 
         // ---- what happened, and what to do -------------------------------------------------------------------------
@@ -731,7 +762,7 @@ namespace DriveCloner
                     {
                         Time = c.Time, Kind = "crash", Severity = 2, Item = c,
                         Text = "Windows crashed (" + c.Name + ")",
-                        Detail = c.Culprit.Length > 0 ? "Probably caused by " + c.Culprit + (c.CulpritCompany.Length > 0 ? " (" + c.CulpritCompany + ")" : "") : c.Meaning
+                        Detail = c.CulpritIsThirdParty ? "Probably caused by " + c.Culprit + (c.CulpritCompany.Length > 0 ? " (" + c.CulpritCompany + ")" : "") : c.Meaning
                     });
             foreach (TimelineItem e in s.Events)
             {
@@ -804,7 +835,7 @@ namespace DriveCloner
             CrashDump example = null;
             foreach (CrashDump c in s.Crashes)
             {
-                if (c.Culprit.Length == 0 || c.CulpritIsMicrosoft || c.CulpritCompany.Length == 0) continue;
+                if (!c.CulpritIsThirdParty) continue;
                 int n; blamed.TryGetValue(c.Culprit, out n); blamed[c.Culprit] = n + 1;
                 if (example == null || blamed[c.Culprit] > blamed[example.Culprit]) example = c;
             }
