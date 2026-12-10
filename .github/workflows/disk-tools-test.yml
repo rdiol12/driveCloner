@@ -1,6 +1,6 @@
 name: Test the disk tools on real disks
 
-# The tools that write to disks - partition manager, "Repair Windows startup" and BitLocker unlock - run against
+# The tools that write to disks - partition manager, "Repair Windows startup", BitLocker unlock and "Convert to UEFI" - run against
 # virtual disks (VHD files attached with diskpart) on a Windows runner, through DriveCloner's own code
 # (DriveCloner.exe /disktools-selftest). Every partition is filled with random files first and their MD5s are
 # compared after each change. Runs on every pull request that changes code and on every merge to main.
@@ -54,3 +54,11 @@ jobs:
           $p = Start-Process -FilePath .\DriveCloner.exe -ArgumentList '/disktools-selftest', 'D:\dt', 'D:\dt-bitlocker.log', 'bitlocker' -Wait -PassThru
           Get-Content D:\dt-bitlocker.log
           if ($p.ExitCode -ne 0) { throw "BitLocker unlock test failed." }
+
+      - name: Convert to UEFI (MBR to GPT with mbr2gpt, and the keep-data route for logical drives)
+        if: always()
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\DriveCloner.exe -ArgumentList '/disktools-selftest', 'D:\dt', 'D:\dt-mbr2gpt.log', 'mbr2gpt' -Wait -PassThru
+          Get-Content D:\dt-mbr2gpt.log
+          if ($p.ExitCode -ne 0) { throw "Convert to UEFI test failed." }

@@ -1,4 +1,4 @@
-// "DriveCloner.exe /disktools-selftest <work folder> <log file> [partitions] [boot] [bitlocker]": runs the tools that
+// "DriveCloner.exe /disktools-selftest <work folder> <log file> [partitions] [boot] [bitlocker] [mbr2gpt]": runs the tools that
 // write to disks - the partition manager, "Repair Windows startup" and BitLocker unlock - against real virtual disks
 // (VHD files attached with diskpart) on the CI runner, through the same code the windows use. Every partition gets
 // files of random bytes first; after each change the MD5 of every file is compared with the one before, so a change
@@ -32,7 +32,7 @@ namespace DriveCloner
             string logFile = i + 2 < args.Length ? args[i + 2] : null;
             List<string> parts = new List<string>();
             for (int k = i + 3; k < args.Length; k++) parts.Add(args[k].ToLowerInvariant());
-            if (parts.Count == 0) parts.AddRange(new string[] { "partitions", "boot", "bitlocker" });
+            if (parts.Count == 0) parts.AddRange(new string[] { "partitions", "boot", "bitlocker", "mbr2gpt" });
 
             log = delegate(string s)
             {
@@ -43,7 +43,7 @@ namespace DriveCloner
             failed = 0; passed = 0;
             try
             {
-                if (string.IsNullOrEmpty(dir)) throw new ArgumentException("Usage: /disktools-selftest <work folder> <log> [partitions] [boot] [bitlocker]");
+                if (string.IsNullOrEmpty(dir)) throw new ArgumentException("Usage: /disktools-selftest <work folder> <log> [partitions] [boot] [bitlocker] [mbr2gpt]");
                 Directory.CreateDirectory(dir);
                 foreach (string p in parts)
                 {
@@ -52,6 +52,7 @@ namespace DriveCloner
                         if (p == "partitions") Partitions(dir);
                         else if (p == "boot") Boot(dir);
                         else if (p == "bitlocker") BitLockerTest(dir);
+                        else if (p == "mbr2gpt") Mbr2Gpt(dir);
                         else That(false, "unknown part " + p);
                     }
                     catch (Exception ex) { That(false, p + " stopped with " + ex); }
@@ -831,6 +832,106 @@ namespace DriveCloner
                 Dp("select disk " + n + "\r\nselect partition " + pn + "\r\nassign letter=" + l + "\r\n", false);
                 Same(s, Snap(l), "  " + l + ":");
             }
+            DetachAll();
+        }
+
+        // ============================================ MBR -> GPT (keep data) ============================================
+
+        // An MBR Windows disk made bootable by the boot repair (active partition, \Boot\BCD, MBR code), as mbr2gpt wants it.
+        private static char LegacyWindows(int n, string vhd, string hive, out BootScan scan, out BootDisk d)
+        {
+            char w = NextLetter();
+            Dp("select disk " + n + "\r\ncreate partition primary size=9500\r\nformat fs=ntfs quick label=Windows\r\nassign letter=" + w + "\r\n", true);
+            Ready(w); FakeWindows(w, hive);
+            d = ScanFor(n, out scan);
+            BootOptions o = new BootOptions(); o.Disk = d; o.Default = d.Windows[0]; o.Entries.Add(d.Windows[0]); o.AllowPartitionChange = true; o.Fresh = true;
+            List<string> problems;
+            Mine(n, vhd);
+            RunRepair(scan, o, BootRepair.Plan(scan, o), out problems);
+            return w;
+        }
+
+        private static void AfterGpt(int n, char w, SortedDictionary<string, string> sw)
+        {
+            DiskInfo di = Inventory.Find(n);
+            That(di != null && di.Style.ToUpperInvariant().Contains("GPT"), "  disk " + n + " is now " + (di == null ? "?" : di.Style));
+            BootScan sc; BootDisk bd = ScanFor(n, out sc);
+            That(bd != null && bd.EspState == "ok" && bd.BcdState == "ok" && bd.BcdEntries >= 1,
+                 "  it has a working EFI partition and boot menu (" + (bd == null ? "not found" : bd.EspState + "/" + bd.BcdState + ", " + bd.BcdEntries + " entries") + ")");
+            if (!Ready(w))
+            {
+                // mbr2gpt can leave the Windows volume without its letter
+                PmPart wp = Pm(n).Parts.Find(delegate(PmPart x) { return !x.IsFree && x.Label == "Windows"; });
+                if (wp != null) Dp("select disk " + n + "\r\nselect partition " + wp.Number + "\r\nassign letter=" + w + "\r\n", false);
+            }
+            Same(sw, Snap(w), "  Windows " + w + ":");
+        }
+
+        private static void Mbr2Gpt(string dir)
+        {
+            Head("Convert to UEFI (GPT) keeping data");
+            string hive = Path.Combine(dir, "SYSTEM.hiv");
+            if (!File.Exists(hive)) { StringBuilder ro = new StringBuilder(); Proc.Run(Path.Combine(Environment.SystemDirectory, "reg.exe"), "save HKLM\\SYSTEM \"" + hive + "\" /y", null, null, ro); }
+            BootScan scan; BootDisk d;
+
+            // ---- 1. plain MBR Windows disk + a primary data partition: straight mbr2gpt ----
+            string v1 = Path.Combine(dir, "m2g-plain.vhd");
+            int n1 = NewVhd(v1, 12288, "MBR");
+            char w1 = LegacyWindows(n1, v1, hive, out scan, out d);
+            char p1 = NextLetter();
+            Dp("select disk " + n1 + "\r\ncreate partition primary\r\nformat fs=ntfs quick label=Data\r\nassign letter=" + p1 + "\r\n", true);
+            Fill(w1, 41, 9); Fill(p1, 42, 9);
+            SortedDictionary<string, string> sw1 = Snap(w1), sp1 = Snap(p1);
+            long ext; List<MainForm.LogicalPart> logicals;
+            MainForm.DetectBlocking(n1, out ext, out logicals);
+            That(ext < 0 && logicals.Count == 0, "no extended partition found on the plain disk");
+            Job j = new Job();
+            try
+            {
+                Mine(n1, v1);
+                MainForm.VerifyTarget(n1, Inventory.Find(n1).Identity);
+                MainForm.RunMbr2Gpt(j, n1);
+                That(true, "mbr2gpt validated and converted disk " + n1);
+            }
+            catch (Exception ex) { That(false, "mbr2gpt on the plain disk: " + ex.Message.Replace("\r\n", " | ")); }
+            finally { foreach (string h in j.History()) log("        | " + h); }
+            AfterGpt(n1, w1, sw1);
+            Same(sp1, Snap(p1), "  data " + p1 + ":");
+            DetachAll();
+
+            // ---- 2. MBR Windows disk with an extended partition and two logical drives: back up, convert, put back ----
+            string v2 = Path.Combine(dir, "m2g-logical.vhd");
+            int n2 = NewVhd(v2, 12288, "MBR");
+            char w2 = LegacyWindows(n2, v2, hive, out scan, out d);
+            char la = NextLetter(), lb = NextLetter();
+            Dp("select disk " + n2 + "\r\ncreate partition extended\r\ncreate partition logical size=900\r\nformat fs=ntfs quick label=Photos\r\nassign letter=" + la +
+               "\r\ncreate partition logical size=600\r\nformat fs=fat32 quick label=MUSIC\r\nassign letter=" + lb + "\r\n", true);
+            Fill(w2, 43, 9); Fill(la, 44, 12); Fill(lb, 45, 9);
+            SortedDictionary<string, string> sw2 = Snap(w2), sa = Snap(la), sb = Snap(lb);
+            MainForm.DetectBlocking(n2, out ext, out logicals);
+            That(ext > 0 && logicals.Count == 2, "found the extended partition and " + logicals.Count + " logical drives: " +
+                 string.Join(", ", logicals.ConvertAll(delegate(MainForm.LogicalPart x) { return x.Describe(); }).ToArray()));
+            string backup = Path.Combine(dir, "m2g-backup");
+            if (Directory.Exists(backup)) Directory.Delete(backup, true);
+            Directory.CreateDirectory(backup);
+            j = new Job();
+            try
+            {
+                Mine(n2, v2);
+                MainForm.ConvertToUefiKeepDataWork(j, n2, Inventory.Find(n2).Identity, ext, logicals, backup);
+                That(true, "keep-data conversion finished: " + (j.Summary ?? "").Split('\r')[0]);
+            }
+            catch (Exception ex) { That(false, "keep-data conversion: " + ex.Message.Replace("\r\n", " | ")); }
+            finally { foreach (string h in j.History()) log("        | " + h); }
+            AfterGpt(n2, w2, sw2);
+            PmDisk pd = Pm(n2);
+            foreach (PmPart x in pd.Parts) log("      now: " + Desc(x) + " " + x.Label);
+            PmPart ra = pd.Parts.Find(delegate(PmPart x) { return !x.IsFree && x.Label == "Photos"; });
+            PmPart rb = pd.Parts.Find(delegate(PmPart x) { return !x.IsFree && x.Label == "MUSIC"; });
+            That(ra != null && ra.Letter != '\0' && rb != null && rb.Letter != '\0', "both drives are back: " + Desc(ra) + ", " + Desc(rb));
+            if (ra != null && ra.Letter != '\0') Same(sa, Snap(ra.Letter), "  Photos (" + ra.Letter + ":)");
+            if (rb != null && rb.Letter != '\0') Same(sb, Snap(rb.Letter), "  MUSIC (" + rb.Letter + ":)");
+            That(Directory.GetDirectories(backup).Length == 2, "  the backup copies are kept in " + backup + " until the user deletes them");
             DetachAll();
         }
     }
