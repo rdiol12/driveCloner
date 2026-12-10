@@ -785,7 +785,7 @@ namespace DriveCloner
 
         // Convert an MBR/Legacy disk to GPT/UEFI in place with Windows' mbr2gpt (data preserved; validated first, nothing changes on failure).
         // One logical partition (inside an extended container) that blocks mbr2gpt and must be moved aside.
-        private sealed class LogicalPart
+        internal sealed class LogicalPart
         {
             public long Offset;
             public char Letter;
@@ -890,7 +890,7 @@ namespace DriveCloner
         }
 
         // Read the disk's MBR layout; report the extended partition offset (-1 if none) and the logical partitions inside it.
-        private void DetectBlocking(int diskNo, out long extOffset, out List<LogicalPart> logicals)
+        internal static void DetectBlocking(int diskNo, out long extOffset, out List<LogicalPart> logicals)
         {
             extOffset = -1;
             logicals = new List<LogicalPart>();
@@ -936,7 +936,7 @@ namespace DriveCloner
             }
         }
 
-        private void ConvertToUefiKeepDataWork(Job j, int diskNo, string ident, long extOffset, List<LogicalPart> logicals, string backupRoot)
+        internal static void ConvertToUefiKeepDataWork(Job j, int diskNo, string ident, long extOffset, List<LogicalPart> logicals, string backupRoot)
         {
             string exe = Path.Combine(Environment.SystemDirectory, "mbr2gpt.exe");
             if (!File.Exists(exe)) throw new IOException("mbr2gpt.exe was not found on this PC (needs Windows 10 or 11).");
@@ -1084,7 +1084,7 @@ namespace DriveCloner
         }
 
         // Give the partition at this byte offset a drive letter (for backup); returns '\0' if it couldn't.
-        private char AssignTempLetterByOffset(int diskNo, long offset)
+        private static char AssignTempLetterByOffset(int diskNo, long offset)
         {
             string script =
                 "$p = Get-Partition -DiskNumber " + diskNo + " | Where-Object { $_.Offset -eq " + offset + " } | Select-Object -First 1\r\n" +
@@ -1107,7 +1107,7 @@ namespace DriveCloner
         }
 
         // Make sure the disk we are about to modify is still the one we targeted, and never this PC's Windows.
-        private void VerifyTarget(int diskNo, string ident)
+        internal static void VerifyTarget(int diskNo, string ident)
         {
             DiskInfo now = Inventory.Find(diskNo);
             if (now == null) throw new IOException("The target disk (Disk " + diskNo + ") is no longer connected - aborting before any change.");
@@ -1116,7 +1116,7 @@ namespace DriveCloner
         }
 
         // mbr2gpt validate + convert on a disk (throws with the tool's output on any failure).
-        private void RunMbr2Gpt(Job j, int diskNo)
+        internal static void RunMbr2Gpt(Job j, int diskNo)
         {
             string exe = Path.Combine(Environment.SystemDirectory, "mbr2gpt.exe");
             if (!File.Exists(exe)) throw new IOException("mbr2gpt.exe was not found on this PC (needs Windows 10 or 11).");

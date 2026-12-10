@@ -1,0 +1,64 @@
+name: Test the disk tools on real disks
+
+# The tools that write to disks - partition manager, "Repair Windows startup", BitLocker unlock and "Convert to UEFI" - run against
+# virtual disks (VHD files attached with diskpart) on a Windows runner, through DriveCloner's own code
+# (DriveCloner.exe /disktools-selftest). Every partition is filled with random files first and their MD5s are
+# compared after each change. Runs on every pull request that changes code and on every merge to main.
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - '**.cs'
+      - .github/workflows/disk-tools-test.yml
+  workflow_dispatch:
+
+jobs:
+  disk-tools:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Build DriveCloner.exe
+        shell: cmd
+        run: |
+          set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
+          "%CSC%" /nologo /target:winexe /optimize+ /win32manifest:app.manifest /out:DriveCloner.exe ^
+            /r:System.Management.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll ^
+            /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.ServiceProcess.dll ^
+            *.cs
+          if errorlevel 1 (echo Build failed. & exit /b 1)
+
+      - name: Partition manager (create, resize, letter, format, delete, logical drives, erase, safety checks)
+        if: always()
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\DriveCloner.exe -ArgumentList '/disktools-selftest', 'D:\dt', 'D:\dt-partitions.log', 'partitions' -Wait -PassThru
+          Get-Content D:\dt-partitions.log
+          if ($p.ExitCode -ne 0) { throw "Partition manager test failed." }
+
+      - name: Boot repair (new EFI partition, wiped EFI partition, shrink to make room, keep menu, MBR + active)
+        if: always()
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\DriveCloner.exe -ArgumentList '/disktools-selftest', 'D:\dt', 'D:\dt-boot.log', 'boot' -Wait -PassThru
+          Get-Content D:\dt-boot.log
+          if ($p.ExitCode -ne 0) { throw "Boot repair test failed." }
+
+      - name: BitLocker unlock (password, recovery key, key file, manage-bde, no drive letter, wrong secrets)
+        if: always()
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\DriveCloner.exe -ArgumentList '/disktools-selftest', 'D:\dt', 'D:\dt-bitlocker.log', 'bitlocker' -Wait -PassThru
+          Get-Content D:\dt-bitlocker.log
+          if ($p.ExitCode -ne 0) { throw "BitLocker unlock test failed." }
+
+      - name: Convert to UEFI (MBR to GPT with mbr2gpt, and the keep-data route for logical drives)
+        if: always()
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath .\DriveCloner.exe -ArgumentList '/disktools-selftest', 'D:\dt', 'D:\dt-mbr2gpt.log', 'mbr2gpt' -Wait -PassThru
+          Get-Content D:\dt-mbr2gpt.log
+          if ($p.ExitCode -ne 0) { throw "Convert to UEFI test failed." }

@@ -745,6 +745,9 @@ namespace DriveCloner
             psi.RedirectStandardOutput = true;
             psi.RedirectStandardError = true;
             psi.StandardOutputEncoding = Encoding.UTF8;
+            // Started from PowerShell 7 (pwsh), PSModulePath points at PowerShell 7's modules, which Windows PowerShell
+            // can't load (ConvertTo-SecureString, Get-Disk... "module could not be loaded"). Without it, it uses its own.
+            psi.EnvironmentVariables.Remove("PSModulePath");
             using (Process p = Process.Start(psi))
             {
                 p.OutputDataReceived += delegate(object s, DataReceivedEventArgs e) { if (e.Data != null) lock (output) output.AppendLine(e.Data); };

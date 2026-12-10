@@ -214,7 +214,8 @@ namespace DriveCloner
             foreach (PmPart p in parts)
             {
                 if (p.Offset - cur >= MinGap) into.Add(new PmPart { IsFree = true, InExtended = inExt, Offset = cur, Size = p.Offset - cur });
-                cur = Math.Max(cur, p.Offset + p.Size);
+                // a logical drive after another one needs room for its own extended boot record (EBR) in front
+                cur = Math.Max(cur, p.Offset + p.Size + (inExt ? MB : 0));
             }
             if (end - cur >= MinGap) into.Add(new PmPart { IsFree = true, InExtended = inExt, Offset = cur, Size = end - cur });
         }
@@ -330,6 +331,9 @@ namespace DriveCloner
             StringBuilder s = new StringBuilder(Sel(d, null));
             string what = kind == "efi" ? "efi" : (gap.InExtended ? "logical" : "primary");
             s.Append("create partition ").Append(what);
+            // diskpart refuses "create partition logical offset=..." without a size ("not enough usable space"),
+            // and a logical drive that reaches the very end of the extended partition: give it a size 1 MB short.
+            if (what == "logical") sizeMb = Math.Min(sizeMb, maxMb - 1);
             if (sizeMb < maxMb) s.Append(" size=").Append(sizeMb.ToString(CultureInfo.InvariantCulture));
             s.Append(" offset=").Append(startKb.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
             if (kind == "efi") fs = "FAT32";
