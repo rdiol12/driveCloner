@@ -30,5 +30,11 @@
  {"keys": ["ret"], "wait": 25, "shot": "fix-what-happened"},
  {"click": [120, 172], "wait": 3, "shot": "fix-updates"},
  {"click": [120, 212], "wait": 3, "shot": "fix-drivers"},
- {"click": [120, 252], "wait": 3, "shot": "fix-crashes"}
+ {"click": [120, 252], "wait": 3, "shot": "fix-crashes"},
+ {"keys": ["alt", "f4"], "wait": 3},
+ {"click": [542, 776], "wait": 2},
+ {"type": "deleted", "wait": 2, "shot": "undelete-start-search"},
+ {"keys": ["ret"], "wait": 10, "shot": "undelete-open"},
+ {"click": [1201, 63], "wait": 20, "shot": "undelete-scanned"},
+ {"click": [420, 205], "wait": 4, "shot": "undelete-preview"}
 ]

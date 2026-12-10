@@ -235,6 +235,29 @@ timestamps kept). It works the same in the rescue USB, which has no Explorer, an
 where *Open in Explorer* is also offered. Raw `.img` backups open in 7-Zip File Manager when
 `7zFM.exe` is in a `7-Zip` folder next to `DriveCloner.exe` or in `\Tools\7-Zip` on the USB.
 
+## Recovering deleted files
+
+**Start > Backup & Restore > Recover deleted files** finds files deleted from a drive or USB stick and copies them to
+another drive. Pick the drive, press **Scan**, tick the files (filter by Pictures, Documents, Videos, ... or search),
+look at the preview, and press **Recover**. The files go into a "Recovered from D: <date>" folder, in their old
+folders. The scanned drive is only read: nothing on it changes.
+
+- **NTFS**: every file record in the master file table that is no longer in use, with its folder rebuilt from the
+  parent records. Small files (under about 700 bytes) live in the record itself.
+- **FAT32 / FAT16 and exFAT** (USB sticks, SD cards): deleted folder entries. On FAT a name that had no long name
+  loses its first letter (`_ideo.mp4`); this is how FAT deletes.
+- The **Chance** column says whether the file's space was reused since: *Good* (nothing written over it),
+  *Partly overwritten* (some of it), *Overwritten*. **Hide overwritten files** is on by default.
+- Files still in the drive's **Recycle Bin** are listed too, under their old folder.
+- Not covered: files deleted with Shift+Delete long ago on a busy drive, files on an SSD after TRIM has wiped them,
+  compressed or EFS-encrypted NTFS files, and a drive that was formatted. PhotoRec (if found) is listed in the Start
+  menu for carving files out of a formatted drive.
+- Recover to another drive. Saving to the same drive can overwrite the files you are trying to get back, so the
+  window warns first.
+
+CI checks it on real Windows: an NTFS, a FAT32 and an exFAT drive get files that are then deleted, and
+`DriveCloner.exe /undelete-selftest <drive> <expected> <log>` must find each one and get it back byte for byte.
+
 ## Restoring to a different PC (driver swap)
 
 A Windows restored or cloned from another PC often stops with **INACCESSIBLE_BOOT_DEVICE** on new
@@ -467,3 +490,5 @@ Restore tab). DISM ships with both full Windows and WinPE, so this works the sam
 | `OfflineSelfTest.cs` | `/offreg-selftest`, the end-to-end check CI runs on a real registry copy. |
 | `UpdateFix.cs`, `UpdateFixForm.cs` | Fix a bad update: installed updates, added drivers, crash dumps, event logs, fixes. |
 | `UpdateFixSelfTest.cs` | `/updatefix-selftest`, the check CI runs on a copy of the build machine. |
+| `Undelete.cs`, `UndeleteForm.cs` | Recover deleted files: NTFS / FAT / exFAT readers, Recycle Bin, the window. |
+| `UndeleteSelfTest.cs` | `/undelete-selftest`, the check CI runs on NTFS, FAT32 and exFAT drives. |

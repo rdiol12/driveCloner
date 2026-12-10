@@ -133,6 +133,49 @@ jobs:
           Get-Content D:\updatefix-selftest.log
           if ($p.ExitCode -ne 0) { throw "Fix a bad update self-test failed (exit code $($p.ExitCode))." }
 
+      # "Recover deleted files" on real Windows volumes: an NTFS, a FAT32 and an exFAT disk get files that are then
+      # deleted (one NTFS file goes to the Recycle Bin instead); the self-test must find each one and get it back
+      # byte for byte.
+      - name: Test "Recover deleted files" on NTFS, FAT32 and exFAT
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName Microsoft.VisualBasic
+          $src = 'D:\undel-src'
+          New-Item -ItemType Directory -Force "$src\Old Folder" | Out-Null
+          $rnd = [System.Random]::new(7)
+          $files = @{ 'photo_holiday.jpg' = 300000; 'small.txt' = 120; 'report final.docx' = 70000; 'video.mp4' = 2500000;
+                      'keep.bin' = 50000; 'binned.pdf' = 90000; 'Old Folder\inner picture.png' = 90000; 'Old Folder\tiny.txt' = 600 }
+          foreach ($k in $files.Keys) { $b = [byte[]]::new($files[$k]); $rnd.NextBytes($b); [IO.File]::WriteAllBytes("$src\$k", $b) }
+          $failed = 0
+          $n = 0
+          foreach ($fs in 'ntfs', 'fat32', 'exfat') {
+            $n++
+            $letter = [char](([int][char]'L') + $n)
+            $vhd = "D:\undel-$fs.vhd"
+            "create vdisk file=`"$vhd`" maximum=300 type=fixed`r`nselect vdisk file=`"$vhd`"`r`nattach vdisk`r`ncreate partition primary`r`nformat fs=$fs quick label=UNDEL`r`nassign letter=$letter" | Set-Content D:\mk.txt -Encoding ascii
+            diskpart /s D:\mk.txt | Out-Null
+            robocopy $src "${letter}:\" /E /NFL /NDL /NJH /NJS /NP | Out-Null
+            Write-VolumeCache -DriveLetter $letter
+            $exp = @()
+            foreach ($k in 'photo_holiday.jpg', 'small.txt', 'report final.docx', 'video.mp4', 'Old Folder\inner picture.png', 'Old Folder\tiny.txt') {
+              $exp += "\$k|" + (Get-FileHash "$src\$k" -Algorithm MD5).Hash
+            }
+            if ($fs -eq 'ntfs') {
+              [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile("${letter}:\binned.pdf", 'OnlyErrorDialogs', 'SendToRecycleBin')
+              $exp += "recycle:\binned.pdf|" + (Get-FileHash "$src\binned.pdf" -Algorithm MD5).Hash
+            }
+            Remove-Item "${letter}:\photo_holiday.jpg", "${letter}:\small.txt", "${letter}:\report final.docx", "${letter}:\video.mp4"
+            Remove-Item "${letter}:\Old Folder" -Recurse
+            Write-VolumeCache -DriveLetter $letter
+            $exp | Set-Content "D:\undel-$fs.txt"
+            $p = Start-Process -FilePath .\DriveCloner.exe -ArgumentList '/undelete-selftest', "${letter}:", "D:\undel-$fs.txt", 'D:\undelete-selftest.log' -Wait -PassThru
+            if ($p.ExitCode -ne 0) { $failed++ }
+            "select vdisk file=`"$vhd`"`r`ndetach vdisk" | Set-Content D:\rm.txt -Encoding ascii
+            diskpart /s D:\rm.txt | Out-Null
+          }
+          Get-Content D:\undelete-selftest.log
+          if ($failed -ne 0) { throw "Recover deleted files self-test failed on $failed of 3 file systems." }
+
       # The same registry copy on a small disk, so the VM boot test can open it in the rescue USB.
       - name: Put that registry copy on a disk for the VM test
         shell: pwsh
@@ -140,6 +183,22 @@ jobs:
           "create vdisk file=`"D:\offwin.vhd`" maximum=2048 type=expandable`r`nselect vdisk file=`"D:\offwin.vhd`"`r`nattach vdisk`r`ncreate partition primary`r`nformat fs=ntfs quick label=Windows`r`nassign letter=W" | Set-Content D:\mk.txt -Encoding ascii
           diskpart /s D:\mk.txt
           robocopy D:\offwin W:\ /E /NFL /NDL /NJH /NP | Out-Null
+          # Deleted files for "Recover deleted files" in the VM: copied on, then deleted.
+          New-Item -ItemType Directory -Force 'W:\Users\Public\Pictures\Trip', 'W:\Users\Public\Documents' | Out-Null
+          Add-Type -AssemblyName System.Drawing
+          foreach ($i in 1..5) {
+            $bmp = [System.Drawing.Bitmap]::new(800, 533)
+            $g = [System.Drawing.Graphics]::FromImage($bmp)
+            $br = [System.Drawing.Drawing2D.LinearGradientBrush]::new([System.Drawing.Point]::new(0, 0), [System.Drawing.Point]::new(800, 533),
+                  [System.Drawing.Color]::FromArgb(40 * $i, 120, 200), [System.Drawing.Color]::FromArgb(250, 200 - 30 * $i, 80))
+            $g.FillRectangle($br, 0, 0, 800, 533)
+            $bmp.Save("W:\Users\Public\Pictures\Trip\IMG_10$i.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
+            $g.Dispose(); $bmp.Dispose()
+          }
+          "Notes for the trip`r`n- passport`r`n- charger" | Set-Content 'W:\Users\Public\Documents\trip notes.txt'
+          Write-VolumeCache -DriveLetter W
+          Remove-Item 'W:\Users\Public\Pictures\Trip' -Recurse
+          Remove-Item 'W:\Users\Public\Documents\trip notes.txt'
           "select vdisk file=`"D:\offwin.vhd`"`r`ndetach vdisk" | Set-Content D:\rm.txt -Encoding ascii
           diskpart /s D:\rm.txt
           Get-Item D:\offwin.vhd | Format-Table Name, Length

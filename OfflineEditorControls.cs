@@ -109,6 +109,7 @@ namespace DriveCloner
         public string Icon;
         public int Level;
         public bool Expandable, Expanded, Group, Dim;
+        public bool Checked;     // FlatList.Checks: the row's tick box
         public FlatRow(object tag, params string[] cells) { Tag = tag; Cells = cells; }
         public FlatRow Color(int cell, Color c)
         {
@@ -124,8 +125,9 @@ namespace DriveCloner
         public readonly List<FlatColumn> Columns = new List<FlatColumn>();
         public List<FlatRow> Rows = new List<FlatRow>();
         public bool ShowHeader = true;
+        public bool Checks;      // a tick box in front of each row (click it, or Space)
         public string EmptyText = "";
-        public event EventHandler SelectionChanged;
+        public event EventHandler SelectionChanged, CheckChanged;
         public event Action<FlatRow> RowActivated, ExpandToggled;
         private int selected = -1, hover = -1;
         private Font headFont, groupFont;
@@ -190,6 +192,20 @@ namespace DriveCloner
             return w;
         }
 
+        private Rectangle CheckBox(Rectangle row)
+        {
+            int b = Theme.S(18);
+            return new Rectangle(row.X + Theme.S(8), row.Y + (row.Height - b) / 2, b, b);
+        }
+
+        private void Toggle(int i)
+        {
+            if (i < 0 || i >= Rows.Count || Rows[i].Group) return;
+            Rows[i].Checked = !Rows[i].Checked;
+            Invalidate();
+            if (CheckChanged != null) CheckChanged(this, EventArgs.Empty);
+        }
+
         private Rectangle Chevron(int i, Rectangle row)
         {
             int x = row.X + Theme.S(8) + Rows[i].Level * Theme.S(18);
@@ -202,6 +218,7 @@ namespace DriveCloner
             int i = RowAt(e.Location);
             if (i < 0 || e.X >= Width - Theme.S(14)) return;
             if (Rows[i].Expandable && Chevron(i, RowRect(i)).Contains(e.Location)) { if (ExpandToggled != null) ExpandToggled(Rows[i]); return; }
+            if (Checks && e.X < CheckBox(RowRect(i)).Right + Theme.S(6)) Toggle(i);
             SelectedIndex = i;
         }
 
@@ -256,6 +273,7 @@ namespace DriveCloner
                     break;
                 }
                 case Keys.Enter: if (Selected != null && RowActivated != null) RowActivated(Selected); break;
+                case Keys.Space: if (Checks) Toggle(selected); break;
             }
             base.OnKeyDown(e);
         }
@@ -308,6 +326,11 @@ namespace DriveCloner
                     if (c == 0)
                     {
                         cx = rr.X + Theme.S(8) + r.Level * Theme.S(18);
+                        if (Checks)
+                        {
+                            DrawCheck(g, CheckBox(rr), r.Checked, t);
+                            cx += Theme.S(28);
+                        }
                         if (r.Expandable || r.Level > 0 || AnyExpandable)
                         {
                             if (r.Expandable) DrawChevron(g, Chevron(i, rr), r.Expanded, t.Sub);
@@ -346,6 +369,24 @@ namespace DriveCloner
         }
 
         private bool AnyExpandable { get { foreach (FlatRow r in Rows) if (r.Expandable) return true; return false; } }
+
+        private static void DrawCheck(Graphics g, Rectangle b, bool on, Palette t)
+        {
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            if (on)
+            {
+                Theme.FillRound(g, t.Accent, b, Theme.S(4));
+                float k = b.Width;
+                using (Pen p = new Pen(t.OnAccent, Math.Max(1.4f, Theme.S(1.6f))) { StartCap = LineCap.Round, EndCap = LineCap.Round, LineJoin = LineJoin.Round })
+                    g.DrawLines(p, new[] { new PointF(b.X + k * 0.26f, b.Y + k * 0.52f), new PointF(b.X + k * 0.43f, b.Y + k * 0.68f), new PointF(b.X + k * 0.75f, b.Y + k * 0.34f) });
+            }
+            else
+            {
+                using (GraphicsPath path = Theme.Round(new RectangleF(b.X + 0.5f, b.Y + 0.5f, b.Width - 1, b.Height - 1), Theme.S(4)))
+                using (Pen p = new Pen(t.Sub, Math.Max(1f, Theme.S(1f))))
+                    g.DrawPath(p, path);
+            }
+        }
 
         private static void DrawChevron(Graphics g, Rectangle box, bool open, Color c)
         {
