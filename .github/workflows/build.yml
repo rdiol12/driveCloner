@@ -74,6 +74,8 @@ jobs:
           New-Item -ItemType Directory -Force "$root\Windows\PolicyDefinitions\en-US" | Out-Null
           Copy-Item C:\Windows\PolicyDefinitions\*.admx "$root\Windows\PolicyDefinitions\"
           Copy-Item C:\Windows\PolicyDefinitions\en-US\*.adml "$root\Windows\PolicyDefinitions\en-US\"
+          New-Item -ItemType Directory -Force "$root\Windows\System32\drivers\etc" | Out-Null
+          Copy-Item C:\Windows\System32\drivers\etc\hosts "$root\Windows\System32\drivers\etc\hosts"
           Get-ChildItem $cfg | Format-Table Name, Length
           $p = Start-Process -FilePath .\DriveCloner.exe -ArgumentList '/offreg-selftest', $root, 'D:\offreg-selftest.log' -Wait -PassThru
           Get-Content D:\offreg-selftest.log

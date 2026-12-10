@@ -13,11 +13,11 @@ using System.Windows.Forms;
 
 namespace DriveCloner
 {
-    internal sealed class OfflineEditorForm : Form
+    internal sealed partial class OfflineEditorForm : Form
     {
-        public const int PageFixes = 0, PagePolicy = 1, PageServices = 2, PageStartup = 3, PageRegistry = 4, PageChanges = 5;
-        private static readonly string[] PageNames = { "Quick fixes", "Group Policy", "Services", "Startup apps", "Registry editor", "Changes" };
-        private static readonly string[] PageIcons = { "wand", "policy", "services", "startup", "registry", "history" };
+        public const int PageFixes = 0, PagePolicy = 1, PageServices = 2, PageStartup = 3, PageRegistry = 4, PageNetwork = 5, PageChanges = 6;
+        private static readonly string[] PageNames = { "Quick fixes", "Group Policy", "Services", "Startup apps", "Registry editor", "Network", "Changes" };
+        private static readonly string[] PageIcons = { "wand", "policy", "services", "startup", "registry", "globe", "history" };
         private static readonly string[] PageHints =
         {
             "Common repairs and settings, one switch each. Windows uses them at its next start.",
@@ -25,7 +25,8 @@ namespace DriveCloner
             "Choose how services and drivers start. Disable a driver that crashes Windows, or a service that hangs it.",
             "Programs that start with Windows, and places malware uses to start itself.",
             "Browse and edit every registry key of this Windows. Paste a path into the address box to jump there.",
-            "Undo what you changed here, or put back a copy of the registry saved before the first change."
+            "The hosts file, proxy and DNS of this Windows: where malware sends web traffic, and where \"no internet\" often comes from.",
+            "Undo what you changed here, compare a copy of the registry saved before the first change with now, or put it back."
         };
 
         private OfflineWindows win;
@@ -33,7 +34,7 @@ namespace DriveCloner
         private AdmxSet admx;
         private readonly List<string> roots = new List<string>();
         private int page = -1;
-        private readonly Panel[] pages = new Panel[6];
+        private readonly Panel[] pages = new Panel[7];
         private readonly ComboBox cboWin = new FluentCombo();
         private readonly FluentButton btnUndo = new FluentButton();
         private readonly Label lblStatus = new Label();
@@ -75,6 +76,7 @@ namespace DriveCloner
             pages[PageServices] = BuildServices();
             pages[PageStartup] = BuildStartup();
             pages[PageRegistry] = BuildRegistry();
+            pages[PageNetwork] = BuildNetwork();
             pages[PageChanges] = BuildChanges();
             foreach (Panel p in pages) { p.Visible = false; Controls.Add(p); }
 
@@ -182,6 +184,7 @@ namespace DriveCloner
             if (i == PageStartup) LoadStartup();
             if (i == PageChanges) ShowChanges();
             if (i == PageRegistry && regTree.Rows.Count == 0) LoadRegTree();
+            if (i == PageNetwork) LoadNetwork();
         }
 
         private Label PageTitle(Panel p, int i)
@@ -308,6 +311,7 @@ namespace DriveCloner
             if (services != null) ServicesShow();
             if (startup != null) LoadStartup();
             RegShowValues();
+            if (page == PageNetwork) LoadNetwork();
         }
 
         // ---- Quick fixes -------------------------------------------------------------------------------------------
@@ -922,7 +926,7 @@ namespace DriveCloner
             PageTitle(p, PageRegistry);
             regAddressField.Hint = "Type or paste a key, e.g. HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run";
             regAddress.KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; GoTo(regAddress.Text); } };
-            regFind.Hint = "Find key or value below (Enter)";
+            regFind.Hint = "Find in the whole registry (Enter)";
             regFind.Box.KeyDown += delegate(object s, KeyEventArgs e) { if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; Find(); } };
             regTree.ShowHeader = false;
             regTree.ExpandToggled += delegate(FlatRow r) { RegToggle(r); };
@@ -962,9 +966,12 @@ namespace DriveCloner
                 int by = y + S(44), tw = S(360), h = p.Height - by;
                 treeCard.SetBounds(0, by, tw, h);
                 regTree.SetBounds(S(4), S(6), tw - S(8), h - S(12));
-                valCard.SetBounds(tw + S(12), by, p.Width - tw - S(12), h);
+                int vh = findCard.Visible ? (h - S(12)) / 2 : h;
+                valCard.SetBounds(tw + S(12), by, p.Width - tw - S(12), vh);
                 regValues.SetBounds(S(4), S(4), valCard.Width - S(8), valCard.Height - S(8));
+                if (findCard.Visible) FindLayout(new Rectangle(tw + S(12), by + vh + S(12), p.Width - tw - S(12), h - vh - S(12)));
             };
+            BuildFindResults(p);
             return p;
         }
 
@@ -1218,62 +1225,58 @@ namespace DriveCloner
             }
         }
 
-        // Breadth-first search below the selected key, on a background thread; the first hit is opened.
+        // Every key, value name and text value that contains the words, in all hives, on a background thread. The
+        // results list fills while it searches; Esc stops.
         private void Find()
         {
-            KeyRef start = CurKey;
             string q = regFind.Text.Trim();
-            if (start == null || q.Length == 0 || win == null) return;
+            if (q.Length == 0 || win == null) return;
             int run = ++findRun;
             OfflineWindows w = win;
-            Status("Searching below " + w.ShortPath(start.Hive, start.Path) + " for \"" + q + "\"... (Esc stops)");
+            List<HiveInfo> hives = new List<HiveInfo>(w.Hives);
+            FindBegin(q);
             Thread t = new Thread(delegate()
             {
-                Queue<string> todo = new Queue<string>();
-                foreach (string s in w.SubKeys(start.Hive, start.Path)) todo.Enqueue(RegStore.Join(start.Path, s));
-                int seen = 0;
-                string hitKey = null, hitValue = null;
-                while (todo.Count > 0 && run == findRun && win == w)
+                List<FindHit> batch = new List<FindHit>();
+                int seen = 0, found = 0;
+                foreach (HiveInfo h in hives)
                 {
-                    string k = todo.Dequeue();
-                    if (++seen % 2000 == 0) { int n = seen; OnUi(delegate { if (run == findRun) Status("Searching... " + n.ToString("N0") + " keys so far (Esc stops)"); }); }
-                    try
+                    Queue<string> todo = new Queue<string>();
+                    todo.Enqueue("");
+                    while (todo.Count > 0 && run == findRun && !findStopped && win == w && found < FindMax)
                     {
-                        if (RegStore.Leaf(k).IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) { hitKey = k; break; }
-                        foreach (RegVal v in w.Values(start.Hive, k))
+                        string k = todo.Dequeue();
+                        if (++seen % 2000 == 0)
                         {
-                            string d = v.IsText ? v.AsString() : v.Type == RegVal.MULTI_SZ ? string.Join(" ", v.AsMulti()) : null;
-                            if (v.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 || (d != null && d.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0))
-                            { hitKey = k; hitValue = v.Name; break; }
+                            int n = seen; List<FindHit> part = batch; batch = new List<FindHit>();
+                            OnUi(delegate { if (run == findRun) FindProgress(part, n, false); });
                         }
-                        if (hitKey != null) break;
-                        foreach (string s in w.SubKeys(start.Hive, k)) todo.Enqueue(RegStore.Join(k, s));
+                        try
+                        {
+                            if (k.Length > 0 && RegStore.Leaf(k).IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0) { batch.Add(new FindHit { Hive = h, Key = k }); found++; }
+                            foreach (RegVal v in w.Values(h, k))
+                            {
+                                string d = v.IsText ? v.AsString() : v.Type == RegVal.MULTI_SZ ? string.Join(" ", v.AsMulti()) : null;
+                                if (v.Name.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0 || (d != null && d.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0))
+                                { batch.Add(new FindHit { Hive = h, Key = k, Value = v }); found++; }
+                            }
+                            foreach (string sub in w.SubKeys(h, k)) todo.Enqueue(RegStore.Join(k, sub));
+                        }
+                        catch (Exception) { }
                     }
-                    catch (Exception) { }
                 }
-                OnUi(delegate
-                {
-                    if (run != findRun || win != w) return;
-                    if (hitKey == null) { Status("\"" + q + "\" was not found below " + w.ShortPath(start.Hive, start.Path) + ".", Theme.Warn); return; }
-                    NavigateTo(start.Hive, hitKey);
-                    if (hitValue != null)
-                    {
-                        int i = regValues.Rows.FindIndex(delegate(FlatRow r) { return Equals(r.Tag, hitValue); });
-                        if (i >= 0) { regValues.SelectedIndex = i; regValues.Focus(); }
-                    }
-                    Status("Found in " + w.ShortPath(start.Hive, hitKey) + (hitValue != null ? " › " + (hitValue.Length == 0 ? "(Default)" : hitValue) : "") +
-                           ". Select a key further down and press Enter in the search box to look further.", Theme.Ok);
-                });
+                int total = seen; List<FindHit> rest = batch;
+                OnUi(delegate { if (run == findRun) FindProgress(rest, total, true); });
             });
             t.IsBackground = true; t.Start();
         }
 
-        protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape) findRun++; base.OnKeyDown(e); }
+        protected override void OnKeyDown(KeyEventArgs e) { if (e.KeyCode == Keys.Escape) { findStopped = true; cmpStop = true; } base.OnKeyDown(e); }
 
         // ---- Changes -----------------------------------------------------------------------------------------------
 
         private readonly FlatList chList = new FlatList(), bkList = new FlatList();
-        private readonly FluentButton chUndo = new FluentButton(), chUndoAll = new FluentButton(), bkRestore = new FluentButton();
+        private readonly FluentButton chUndo = new FluentButton(), chUndoAll = new FluentButton(), bkRestore = new FluentButton(), bkCompare = new FluentButton();
         private readonly Label bkNote = new Label();
 
         private Panel BuildChanges()
@@ -1292,14 +1295,17 @@ namespace DriveCloner
             chUndo.Text = "Undo last change"; chUndo.Click += delegate { UndoLast(); };
             chUndoAll.Text = "Undo all"; chUndoAll.Click += delegate { UndoAll(); };
             bkRestore.Text = "Put this copy back..."; bkRestore.Click += delegate { RestoreBackup(); };
-            bkList.SelectionChanged += delegate { bkRestore.Enabled = bkList.Selected != null; };
+            bkList.SelectionChanged += delegate { bkRestore.Enabled = bkCompare.Enabled = bkList.Selected != null; };
+            bkCompare.Text = "Compare with now"; bkCompare.Click += delegate { CompareBackup(); };
             bkNote.ForeColor = Theme.Sub; bkNote.AutoEllipsis = true;
             RemoteCard c1 = new RemoteCard(), c2 = new RemoteCard();
             c1.Controls.Add(chList); c2.Controls.Add(bkList);
-            p.Controls.AddRange(new Control[] { h1, chUndo, chUndoAll, c1, h2, bkNote, bkRestore, c2 });
-            p.Resize += delegate
+            bkHead = h2;
+            BuildCompare(c2);
+            p.Controls.AddRange(new Control[] { h1, chUndo, chUndoAll, c1, h2, bkNote, bkCompare, bkRestore, cmpBack, cmpPut, c2 });
+            changesLayout = delegate
             {
-                int y = S(72), half = (p.Height - y - S(100)) / 2;
+                int y = S(72), half = cmpList.Visible ? S(150) : (p.Height - y - S(100)) / 2;
                 h1.SetBounds(0, y + S(6), S(400), S(24));
                 chUndoAll.SetBounds(p.Width - S(110), y, S(110), S(32));
                 chUndo.SetBounds(chUndoAll.Left - S(8) - S(160), y, S(160), S(32));
@@ -1308,10 +1314,16 @@ namespace DriveCloner
                 int y2 = c1.Bottom + S(18);
                 h2.SetBounds(0, y2 + S(6), h2.PreferredWidth + S(4), S(24));
                 bkRestore.SetBounds(p.Width - S(190), y2, S(190), S(32));
-                bkNote.SetBounds(h2.Right + S(12), y2 + S(9), Math.Max(0, bkRestore.Left - h2.Right - S(24)), S(22));
+                bkCompare.SetBounds(bkRestore.Left - S(8) - S(170), y2, S(170), S(32));
+                cmpPut.SetBounds(p.Width - S(160), y2, S(160), S(32));
+                cmpBack.SetBounds(cmpPut.Left - S(8) - S(170), y2, S(170), S(32));
+                int noteRight = (cmpBack.Visible ? cmpBack.Left : bkCompare.Left) - S(12);
+                bkNote.SetBounds(h2.Right + S(12), y2 + S(9), Math.Max(0, noteRight - h2.Right - S(12)), S(22));
                 c2.SetBounds(0, y2 + S(42), p.Width, p.Height - y2 - S(42));
                 bkList.SetBounds(S(4), S(4), c2.Width - S(8), c2.Height - S(8));
+                cmpList.SetBounds(S(4), S(4), c2.Width - S(8), c2.Height - S(8));
             };
+            p.Resize += delegate { changesLayout(); };
             return p;
         }
 
@@ -1332,7 +1344,8 @@ namespace DriveCloner
                     bk.Add(new FlatRow(b, b.Time.ToString("d MMM yyyy, HH:mm"), b.Describe()) { Icon = "backup" });
             if (preview && FakeBackups != null) bk = FakeBackups();
             bkList.Refresh(bk);
-            bkRestore.Enabled = bkList.Selected != null;
+            bkRestore.Enabled = bkCompare.Enabled = bkList.Selected != null;
+            if (cmpList.Visible) { ShowCompare(); return; }
             bkNote.Text = win == null ? "" : "In " + Path.Combine(win.Root, OfflineWindows.BackupFolder);
         }
 
@@ -1400,6 +1413,7 @@ namespace DriveCloner
                 case "action:services": return PageServices;
                 case "action:startupapps": return PageStartup;
                 case "action:regedit": return PageRegistry;
+                case "action:netsettings": return PageNetwork;
                 default: return -1;
             }
         }

@@ -132,6 +132,23 @@ namespace DriveCloner
                     gpo.Reload();
                     c.That(gpo.State(cf, false) == was, "policy changes undone");
                 }
+                // Network page.
+                List<HostsEntry> hosts = OfflineNetwork.Hosts(w);
+                List<ProxySetting> proxies = OfflineNetwork.Proxies(w);
+                List<OfflineAdapter> adapters = OfflineNetwork.Adapters(w);
+                log("  network: " + hosts.Count + " hosts entries, " + proxies.Count + " proxy settings (" + proxies.FindAll(delegate(ProxySetting x) { return x.Set; }).Count + " set), " + adapters.Count + " adapters");
+                foreach (OfflineAdapter a in adapters) log("    " + a.Name + ": " + a.Text);
+                c.That(!real || adapters.Count > 0, "network adapters listed");
+                if (adapters.Count > 0)
+                {
+                    OfflineAdapter a0 = adapters[0];
+                    bool wasDhcp = a0.Dhcp;
+                    OfflineNetwork.MakeAutomatic(w, a0);
+                    c.That(OfflineNetwork.Adapters(w)[0].Dhcp, "adapter set to automatic");
+                    w.UndoLast();
+                    c.That(OfflineNetwork.Adapters(w)[0].Dhcp == wasDhcp, "adapter change undone");
+                }
+
                 // A policy with options, for the user side.
                 AdmxPolicy withOptions = admx.Policies.Find(delegate(AdmxPolicy p) { return p.ForUser && p.Elements.Exists(delegate(AdmxElement e) { return e.Kind == "decimal" || e.Kind == "enum"; }); });
                 if (withOptions != null)
@@ -155,6 +172,21 @@ namespace DriveCloner
                 c.That(b.Count > 0, b.Count + " saved copies of the registry");
                 if (b.Count > 0)
                 {
+                    // Compare that copy with now, after one more change, and put the change back from the list.
+                    using (OfflineWindows cw = OfflineWindows.Open(root, null))
+                    {
+                        HiveInfo csw = cw.Hive(HiveKind.Software);
+                        cw.Set(csw, @"DriveCloner-Compare\Key", RegVal.Str("Value", "x"));
+                        DateTime t0 = DateTime.Now;
+                        List<RegDiff> d = RegCompare.Compare(cw, b[0], null, null);
+                        log("  compared " + b[0].Describe() + " with now in " + (DateTime.Now - t0).TotalSeconds.ToString("0.0") + " s: " + d.Count + " differences");
+                        foreach (RegDiff x in d.GetRange(0, Math.Min(10, d.Count))) log("    " + x.What + "  " + x.Hive.Short + "\\" + x.Where + "  " + x.Detail);
+                        RegDiff mine = d.Find(delegate(RegDiff x) { return x.Kind == "added" && x.Value == null && x.Path == "DriveCloner-Compare"; });
+                        c.That(mine != null, "the new key shows as added");
+                        c.That(d.Count <= 5, "no unexpected differences (" + d.Count + ")");
+                        if (mine != null) RegCompare.PutBack(cw, mine);
+                        c.That(!cw.KeyExists(csw, "DriveCloner-Compare"), "put back from the comparison removes it");
+                    }
                     OfflineWindows.RestoreBackup(b[0], delegate(string s) { log("  " + s); });
                     using (OfflineWindows again = OfflineWindows.Open(root, null))
                         c.That(again.SubKeys(again.Hive(HiveKind.Software), "").Count > 0, "registry opens after putting a copy back");
