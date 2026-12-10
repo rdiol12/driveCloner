@@ -373,7 +373,18 @@ namespace DriveCloner
             string sc2 = PartitionOps.Create(e, inExt, 99999, "data", "NTFS", "LOGIC2", m3);
             log("      script: " + sc2.Replace("\r\n", " / "));
             try { PartitionOps.Run(e, inExt, sc2); }
-            catch (Exception) { log(Dp("select disk " + b + "\r\nlist partition\r\n", false)); throw; }
+            catch (Exception)
+            {
+                // which way does diskpart take a second logical drive?
+                foreach (string v in new string[] { "size=400 offset=463872", "size=400 offset=462848", "offset=462848", "size=400", "" })
+                {
+                    string r = Dp("select disk " + b + "\r\ncreate partition logical " + v + "\r\n", false);
+                    bool okv = r.IndexOf("succeeded in creating", StringComparison.OrdinalIgnoreCase) >= 0;
+                    log("      try 'create partition logical " + v + "': " + (okv ? "WORKS" : "fails"));
+                    if (okv) log(Dp("select disk " + b + "\r\nlist partition\r\ndelete partition override\r\n", false));
+                }
+                throw;
+            }
             e = Pm(b); PmPart q3 = ByLetter(e, m3);
             That(q3 != null && q3.IsLogical, "create second logical drive in the rest -> " + Desc(q3));
             Fill(m3, 13, 6);
@@ -429,7 +440,8 @@ namespace DriveCloner
             string dst = l + @":\Windows";
             CopyDir(Path.Combine(src, "Boot"), Path.Combine(dst, "Boot"));
             Directory.CreateDirectory(Path.Combine(dst, @"System32\config"));
-            foreach (string file in new string[] { "winload.efi", "winload.exe", "ntoskrnl.exe", "bcdboot.exe", @"config\BCD-Template" })
+            Directory.CreateDirectory(Path.Combine(dst, @"System32\en-US"));
+            foreach (string file in new string[] { "winload.efi", "winload.exe", "ntoskrnl.exe", "bcdboot.exe", @"config\BCD-Template", "bootstr.dll", @"en-US\bootstr.dll.mui" })
                 File.Copy(Path.Combine(src, @"System32\" + file), Path.Combine(dst, @"System32\" + file), true);
             File.Copy(hive, Path.Combine(dst, @"System32\config\SYSTEM"), true);
         }
