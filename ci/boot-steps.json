@@ -43,8 +43,8 @@
  {"click": [420, 205], "wait": 4, "shot": "undelete-preview"},
  {"keys": ["alt", "f4"], "wait": 3},
  {"click": [233, 185], "wait": 3},
- {"click": [743, 743], "wait": 3, "shot": "task-backup-log"},
- {"click": [231, 739], "wait": 3, "shot": "task-backup-log-light"},
+ {"click": [743, 720], "wait": 3, "shot": "task-backup-log"},
+ {"click": [231, 716], "wait": 3, "shot": "task-backup-log-light"},
  {"click": [238, 265], "wait": 3, "shot": "task-restore-light"},
  {"click": [243, 305], "wait": 3, "shot": "task-copy-light"}
 ]
