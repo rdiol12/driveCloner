@@ -367,9 +367,13 @@ namespace DriveCloner
             e = Pm(b); PmPart q2 = ByLetter(e, m2);
             That(q2 != null && q2.IsLogical && Near(q2.Size, 200), "create logical 200 MB FAT32 -> " + Desc(q2) + (q2 != null && q2.IsLogical ? ", logical" : ""));
             Fill(m2, 12, 6);
-            inExt = Pm(b).Parts.Find(delegate(PmPart p) { return p.IsFree && p.InExtended; });
             e = Pm(b);
-            PartitionOps.Run(e, inExt, PartitionOps.Create(e, inExt, 99999, "data", "NTFS", "LOGIC2", m3));
+            inExt = e.Parts.Find(delegate(PmPart p) { return p.IsFree && p.InExtended; });
+            foreach (PmPart p in e.Parts) log("      layout: " + Desc(p) + (p.IsExtended ? " extended" : "") + (p.InExtended ? " (in extended)" : ""));
+            string sc2 = PartitionOps.Create(e, inExt, 99999, "data", "NTFS", "LOGIC2", m3);
+            log("      script: " + sc2.Replace("\r\n", " / "));
+            try { PartitionOps.Run(e, inExt, sc2); }
+            catch (Exception) { log(Dp("select disk " + b + "\r\nlist partition\r\n", false)); throw; }
             e = Pm(b); PmPart q3 = ByLetter(e, m3);
             That(q3 != null && q3.IsLogical, "create second logical drive in the rest -> " + Desc(q3));
             Fill(m3, 13, 6);
@@ -423,8 +427,7 @@ namespace DriveCloner
         {
             string src = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
             string dst = l + @":\Windows";
-            foreach (string sub in new string[] { "EFI", "PCAT", "Fonts", "Resources", "Misc" })
-                if (Directory.Exists(Path.Combine(src, @"Boot\" + sub))) CopyDir(Path.Combine(src, @"Boot\" + sub), Path.Combine(dst, @"Boot\" + sub));
+            CopyDir(Path.Combine(src, "Boot"), Path.Combine(dst, "Boot"));
             Directory.CreateDirectory(Path.Combine(dst, @"System32\config"));
             foreach (string file in new string[] { "winload.efi", "winload.exe", "ntoskrnl.exe", "bcdboot.exe", @"config\BCD-Template" })
                 File.Copy(Path.Combine(src, @"System32\" + file), Path.Combine(dst, @"System32\" + file), true);
