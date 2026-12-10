@@ -22,5 +22,12 @@
  {"click": [120, 252], "wait": 4, "shot": "regpol-startup"},
  {"click": [120, 292], "wait": 3},
  {"click": [300, 296], "wait": 2},
- {"keys": ["right"], "wait": 3, "shot": "regpol-registry"}
+ {"keys": ["right"], "wait": 3, "shot": "regpol-registry"},
+ {"keys": ["alt", "f4"], "wait": 3},
+ {"click": [542, 776], "wait": 2},
+ {"type": "bad update", "wait": 2, "shot": "fix-start-search"},
+ {"keys": ["ret"], "wait": 25, "shot": "fix-what-happened"},
+ {"click": [120, 172], "wait": 3, "shot": "fix-updates"},
+ {"click": [120, 212], "wait": 3, "shot": "fix-drivers"},
+ {"click": [120, 252], "wait": 3, "shot": "fix-crashes"}
 ]

@@ -291,6 +291,30 @@ The hives are loaded with `RegLoadKey` and unloaded when the window closes. CI r
 `DriveCloner.exe /offreg-selftest <folder> <log>` against a copy of the build machine's registry, and the VM boot
 test opens the window in the rescue USB on a disk with that copy.
 
+## Fix a bad update, and why it crashed
+
+**Start → Boot & Recovery → Fix a bad update** (or "Why did it crash?") looks at the Windows on the PC's drive
+while it is not running, and nothing changes until you choose a fix. Four pages:
+
+- **What happened**: the last 30 days in one list: updates and drivers installed, crashes, unexpected shutdowns,
+  failed updates, services and drivers that failed at startup, drive errors. Above it, the likely cause and its fix:
+  an update left half installed (roll it back), problems that started right after an update or driver was installed
+  (remove it), crash dumps that keep naming the same non-Microsoft driver (turn it off), or drive errors.
+- **Updates**: installed updates from Component Based Servicing, newest first, named from Windows Update's own log
+  where it has the title. Remove one (DISM `/Remove-Package`), roll back unfinished updates
+  (`/Cleanup-Image /RevertPendingActions`), clear Windows Update's download folder (renamed, not deleted), and
+  pause updates for 5 weeks so a removed update does not come straight back.
+- **Drivers**: drivers added after Windows was installed (`Windows\INF\oem*.inf`), with maker, type, version and
+  date; remove one (DISM `/Remove-Driver`) and Windows goes back to the driver it had before.
+- **Crashes**: every dump in `Windows\Minidump` (and `MEMORY.DMP`): stop code, what it means in plain words, and
+  the driver it points to, found like BlueScreenView does from the dump's driver list, bug check parameters and
+  stack.
+
+Events are read from the `.evtx` files with their own data, so no message files of that Windows are needed. CI runs
+`DriveCloner.exe /updatefix-selftest <folder> <log>` on a copy of the build machine (registry, added drivers,
+filtered event logs and a kernel triage dump that Windows writes without crashing), and the VM boot test opens the
+window in the rescue USB.
+
 ---
 
 ## Partition manager
@@ -433,3 +457,5 @@ Restore tab). DISM ships with both full Windows and WinPE, so this works the sam
 | `OfflineTweaks.cs` | Quick fixes, services and drivers, startup apps for an offline Windows. |
 | `OfflineEditorForm.cs`, `OfflineEditorControls.cs`, `OfflineEditorDialogs.cs` | The Registry & policies window. |
 | `OfflineSelfTest.cs` | `/offreg-selftest`, the end-to-end check CI runs on a real registry copy. |
+| `UpdateFix.cs`, `UpdateFixForm.cs` | Fix a bad update: installed updates, added drivers, crash dumps, event logs, fixes. |
+| `UpdateFixSelfTest.cs` | `/updatefix-selftest`, the check CI runs on a copy of the build machine. |

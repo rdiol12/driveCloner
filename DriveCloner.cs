@@ -76,6 +76,10 @@ namespace DriveCloner
                 try { ToolCatalog.BuildStartMenu(null); return 0; } catch (Exception) { return 1; }
             }
 
+            // "/updatefix-selftest <Windows root> <log>": the "Fix a bad update" reader on a copy of a real Windows (CI).
+            if (Array.Exists(args, delegate(string a) { return a.Equals("/updatefix-selftest", StringComparison.OrdinalIgnoreCase); }))
+                return UpdateFixSelfTest.RunCli(args);
+
             // "/offreg-selftest <Windows root> <log>": end-to-end check of the offline registry & policy editor (CI).
             if (Array.Exists(args, delegate(string a) { return a.Equals("/offreg-selftest", StringComparison.OrdinalIgnoreCase); }))
                 return OfflineSelfTest.RunCli(args);
@@ -107,12 +111,14 @@ namespace DriveCloner
                 }
             }
 
-            // The registry & policy tools from the Start menu open on their own, without the main window.
+            // The registry & policy tools and "Fix a bad update" from the Start menu open on their own, without the main window.
             foreach (string a in args)
             {
                 if (!a.StartsWith("/open:", StringComparison.OrdinalIgnoreCase)) continue;
                 int editorPage = OfflineEditorForm.PageFor(a.Substring(6).Trim('"'));
                 if (editorPage >= 0) { Application.Run(new OfflineEditorForm(editorPage)); return 0; }
+                int fixPage = UpdateFixForm.PageFor(a.Substring(6).Trim('"'));
+                if (fixPage >= 0) { Application.Run(new UpdateFixForm(fixPage)); return 0; }
             }
 
             MainForm main = new MainForm();

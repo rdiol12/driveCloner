@@ -42,6 +42,8 @@ namespace DriveCloner
                     launcherActions["services"] = delegate { OpenOfflineEditor(OfflineEditorForm.PageServices); };
                     launcherActions["startupapps"] = delegate { OpenOfflineEditor(OfflineEditorForm.PageStartup); };
                     launcherActions["regedit"] = delegate { OpenOfflineEditor(OfflineEditorForm.PageRegistry); };
+                    launcherActions["updatefix"] = delegate { OpenUpdateFix(UpdateFixForm.PageWhat); };
+                    launcherActions["crashes"] = delegate { OpenUpdateFix(UpdateFixForm.PageCrashes); };
                 }
                 return launcherActions;
             }
