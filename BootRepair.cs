@@ -389,7 +389,13 @@ namespace DriveCloner
             if (c == '\0') return false;
             string o;
             int rc = DiskPart("select disk " + p.Disk + "\r\nselect partition " + p.Number + "\r\nassign letter=" + c + "\r\n", out o);
-            if (rc != 0 || !Directory.Exists(c + ":\\")) return false;
+            if (rc != 0) return false;
+            if (!Directory.Exists(c + ":\\"))
+            {
+                // a letter on a volume that can't be read (wiped, RAW): take it away again instead of leaving it behind
+                DiskPart("select disk " + p.Disk + "\r\nselect partition " + p.Number + "\r\nremove letter=" + c + " noerr\r\n", out o);
+                return false;
+            }
             p.Letter = c; p.TempLetter = true;
             lock (tempLetters) tempLetters.Add(p);
             return true;

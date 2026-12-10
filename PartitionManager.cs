@@ -331,6 +331,9 @@ namespace DriveCloner
             StringBuilder s = new StringBuilder(Sel(d, null));
             string what = kind == "efi" ? "efi" : (gap.InExtended ? "logical" : "primary");
             s.Append("create partition ").Append(what);
+            // diskpart refuses "create partition logical offset=..." without a size ("not enough usable space"),
+            // and a logical drive that reaches the very end of the extended partition: give it a size 1 MB short.
+            if (what == "logical") sizeMb = Math.Min(sizeMb, maxMb - 1);
             if (sizeMb < maxMb) s.Append(" size=").Append(sizeMb.ToString(CultureInfo.InvariantCulture));
             s.Append(" offset=").Append(startKb.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
             if (kind == "efi") fs = "FAT32";

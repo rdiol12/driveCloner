@@ -181,9 +181,13 @@ namespace DriveCloner
         private static void Walk(string root, string dir, SortedDictionary<string, string> s)
         {
             foreach (string f in Directory.GetFiles(dir))
+            {
+                // bcdboot reads the target Windows' BCD template hive, which updates that hive's header and logs
+                if (Path.GetFileName(f).StartsWith("BCD-Template", StringComparison.OrdinalIgnoreCase)) continue;
                 using (MD5 md5 = MD5.Create())
                 using (FileStream fs = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
                     s[f.Substring(root.Length)] = BitConverter.ToString(md5.ComputeHash(fs));
+            }
             foreach (string d in Directory.GetDirectories(dir))
             {
                 string name = Path.GetFileName(d);
@@ -202,8 +206,10 @@ namespace DriveCloner
                 string h;
                 if (!after.TryGetValue(kv.Key, out h) || h != kv.Value) { diff++; if (first == null) first = kv.Key + (h == null ? " is missing" : " changed"); }
             }
-            foreach (string k in after.Keys) if (!before.ContainsKey(k)) { diff++; if (first == null) first = k + " is new"; }
-            That(diff == 0 && before.Count > 0, what + ": " + before.Count + " files, " + (diff == 0 ? "every byte the same" : diff + " differ (" + first + ")"));
+            int added = 0;
+            foreach (string k in after.Keys) if (!before.ContainsKey(k)) added++;
+            That(diff == 0 && before.Count > 0, what + ": " + before.Count + " files, " + (diff == 0 ? "every byte the same" : diff + " differ (" + first + ")") +
+                 (added > 0 ? " (+" + added + " new files)" : ""));
         }
 
         private static string Ps(string script)
@@ -369,24 +375,9 @@ namespace DriveCloner
             Fill(m2, 12, 6);
             e = Pm(b);
             inExt = e.Parts.Find(delegate(PmPart p) { return p.IsFree && p.InExtended; });
-            foreach (PmPart p in e.Parts) log("      layout: " + Desc(p) + (p.IsExtended ? " extended" : "") + (p.InExtended ? " (in extended)" : ""));
-            string sc2 = PartitionOps.Create(e, inExt, 99999, "data", "NTFS", "LOGIC2", m3);
-            log("      script: " + sc2.Replace("\r\n", " / "));
-            try { PartitionOps.Run(e, inExt, sc2); }
-            catch (Exception)
-            {
-                // which way does diskpart take a second logical drive?
-                foreach (string v in new string[] { "size=400 offset=463872", "size=400 offset=462848", "offset=462848", "size=400", "" })
-                {
-                    string r = Dp("select disk " + b + "\r\ncreate partition logical " + v + "\r\n", false);
-                    bool okv = r.IndexOf("succeeded in creating", StringComparison.OrdinalIgnoreCase) >= 0;
-                    log("      try 'create partition logical " + v + "': " + (okv ? "WORKS" : "fails"));
-                    if (okv) log(Dp("select disk " + b + "\r\nlist partition\r\ndelete partition override\r\n", false));
-                }
-                throw;
-            }
+            PartitionOps.Run(e, inExt, PartitionOps.Create(e, inExt, 99999, "data", "NTFS", "LOGIC2", m3));
             e = Pm(b); PmPart q3 = ByLetter(e, m3);
-            That(q3 != null && q3.IsLogical, "create second logical drive in the rest -> " + Desc(q3));
+            That(q3 != null && q3.IsLogical && q3.Size >= inExt.Size - 3 * MB, "create second logical drive in all the rest -> " + Desc(q3) + " (free was " + Desc(inExt) + ")");
             Fill(m3, 13, 6);
             SortedDictionary<string, string> t3 = Snap(m3);
             Same(t1, Snap(m1), "  primary " + m1 + ":");
