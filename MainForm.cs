@@ -43,9 +43,9 @@ namespace DriveCloner
         private readonly Button btnTest = new FluentButton();
         // "Back up a drive" tab
         private readonly ComboBox cbBkDrive = new FluentCombo();
-        private readonly RadioButton rbBkImg = new FluentRadio();
-        private readonly RadioButton rbBkWim = new FluentRadio();
-        private readonly RadioButton rbBkFiles = new FluentRadio();
+        private readonly RadioButton rbBkImg = new ChoiceRadio();   // a choice tile (TaskPages.cs)
+        private readonly RadioButton rbBkWim = new ChoiceRadio();
+        private readonly RadioButton rbBkFiles = new ChoiceRadio();
         private readonly Label lblBkKind = new Label();
         private readonly Label lblBkPart = new Label();
         private readonly ComboBox cbBkPart = new FluentCombo();
@@ -3011,230 +3011,6 @@ namespace DriveCloner
 
 
 
-        private TabPage BuildCloneTab()
-        {
-            TabPage page = new TabPage("Copy drive to drive");
-            page.UseVisualStyleBackColor = true;
-            page.Size = PageSize;
-
-            Label l1 = new Label();
-            l1.Text = "Copy FROM (source drive):";
-            l1.SetBounds(12, 12, 700, 18);
-
-            cbSrc.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbSrc.SetBounds(12, 32, 722, 24);
-            cbSrc.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            cbSrc.SelectedIndexChanged += delegate { UpdateInfo(); };
-
-            Label l2 = new Label();
-            l2.Text = "Copy TO (destination drive) - everything on this drive will be erased:";
-            l2.SetBounds(12, 66, 700, 18);
-
-            cbDst.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbDst.SetBounds(12, 86, 722, 24);
-            cbDst.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            cbDst.SelectedIndexChanged += delegate { UpdateInfo(); };
-
-            lblInfo.SetBounds(12, 118, 722, 36);
-            lblInfo.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-
-            chkVerify.Text = "Check the copy afterwards (reads the new drive back - recommended)";
-            chkVerify.Checked = true;
-            chkVerify.SetBounds(12, 158, 722, 22);
-
-            chkSkipBad.Text = "Keep going if the source has unreadable sectors (they become zeros in the copy)";
-            chkSkipBad.SetBounds(12, 182, 722, 22);
-
-            btnRefresh.Text = "Refresh drive list";
-            btnRefresh.SetBounds(12, 216, 150, 30);
-            btnRefresh.Click += delegate { RefreshDisks(false); };
-
-            btnTest.Text = "Test (changes nothing)";
-            btnTest.SetBounds(172, 216, 170, 30);
-            btnTest.Click += delegate { StartTest(); };
-
-            btnClone.Text = "Start cloning";
-            btnClone.SetBounds(584, 216, 150, 30);
-            btnClone.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnClone.Click += delegate { StartClone(); };
-
-            page.Controls.AddRange(new Control[] { l1, cbSrc, l2, cbDst, lblInfo, chkVerify, chkSkipBad, btnRefresh, btnTest, btnClone });
-            return page;
-        }
-
-        private TabPage BuildBackupTab()
-        {
-            TabPage page = new TabPage("Back up a drive");
-            page.UseVisualStyleBackColor = true;
-            page.Size = PageSize;
-
-            Label l1 = new Label();
-            l1.Text = "Drive to back up:";
-            l1.SetBounds(12, 8, 700, 18);
-
-            cbBkDrive.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbBkDrive.SetBounds(12, 26, 722, 24);
-            cbBkDrive.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            cbBkDrive.SelectedIndexChanged += delegate { FillBackupParts(); SuggestBackupPath(); };
-
-            rbBkImg.Text = "Exact copy of the drive (.vhd)";
-            rbBkImg.Checked = true;
-            rbBkImg.SetBounds(12, 58, 230, 22);
-            rbBkImg.CheckedChanged += delegate { UpdateBackupMode(); };
-
-            rbBkWim.Text = "Windows only (.wim)";
-            rbBkWim.SetBounds(250, 58, 190, 22);
-            rbBkWim.CheckedChanged += delegate { UpdateBackupMode(); };
-
-            rbBkFiles.Text = "Just the files, skip damaged ones";
-            rbBkFiles.SetBounds(448, 58, 286, 22);
-
-            lblBkKind.SetBounds(12, 82, 722, 32);
-            lblBkKind.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            lblBkKind.ForeColor = Theme.Sub;
-
-            chkBkVerify.Text = "Check the file afterwards (recommended)";
-            chkBkVerify.Checked = true;
-            chkBkVerify.SetBounds(12, 118, 330, 22);
-
-            chkBkVault.Text = "Encrypt with a password, only store what changed (vault)";
-            chkBkVault.SetBounds(350, 118, 384, 22);
-            chkBkVault.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            chkBkVault.CheckedChanged += delegate { UpdateBackupMode(); };
-            page.Controls.Add(chkBkVault);
-
-            chkBkSkipBad.Text = "Keep going if the drive has unreadable sectors (they become zeros in the file)";
-            chkBkSkipBad.SetBounds(12, 142, 722, 22);
-
-            lblBkPart.Text = "Partition:";
-            lblBkPart.SetBounds(12, 121, 70, 18);
-
-            cbBkPart.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbBkPart.SetBounds(84, 118, 650, 24);
-            cbBkPart.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-
-            chkBkSmall.Text = "Make the file as small as possible (slower)";
-            chkBkSmall.SetBounds(12, 146, 330, 22);
-
-            chkBkChanges.Text = "Only save what changed since last time (incremental)";
-            chkBkChanges.SetBounds(350, 146, 384, 22);
-            chkBkChanges.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            chkBkChanges.CheckedChanged += delegate { UpdateBackupMode(); };
-
-            Label l2 = new Label();
-            l2.Text = "Save to:";
-            l2.SetBounds(12, 182, 60, 18);
-
-            txtBkFile.SetBounds(74, 179, 452, 23);
-            txtBkFile.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-
-            btnBkNet.Text = "Network (SMB)...";
-            btnBkNet.SetBounds(534, 177, 100, 27);
-            btnBkNet.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnBkNet.Click += delegate { BackupToNetwork(); };
-
-            btnBkBrowse.Text = "Browse...";
-            btnBkBrowse.SetBounds(640, 177, 94, 27);
-            btnBkBrowse.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnBkBrowse.Click += delegate { BrowseBackup(); };
-
-            Label hint = new Label();
-            hint.Text = "The place and file name are filled in for you (the IMAGES partition of your boot USB, or the drive with the " +
-                        "most free space). Use Browse... to change them.";
-            hint.SetBounds(12, 212, 560, 36);
-            hint.ForeColor = Theme.Sub;
-
-            btnBkStart.Text = "Start backup";
-            btnBkStart.SetBounds(584, 216, 150, 30);
-            btnBkStart.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnBkStart.Click += delegate { StartBackup(); };
-
-            page.Controls.AddRange(new Control[] { l1, cbBkDrive, rbBkImg, rbBkWim, rbBkFiles, lblBkKind, chkBkVerify, chkBkSkipBad,
-                                                   lblBkPart, cbBkPart, chkBkSmall, chkBkChanges, l2, txtBkFile, btnBkNet, btnBkBrowse, hint, btnBkStart });
-            UpdateBackupMode();
-            return page;
-        }
-
-        private TabPage BuildRestoreTab()
-        {
-            TabPage page = new TabPage("Restore a backup");
-            page.UseVisualStyleBackColor = true;
-            page.Size = PageSize;
-
-            Label l1 = new Label();
-            l1.Text = "Backup file (.vhd, .img or .wim):";
-            l1.SetBounds(12, 8, 700, 18);
-
-            txtRsFile.SetBounds(12, 26, 514, 23);
-            txtRsFile.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            txtRsFile.Leave += delegate { UpdateRestoreMode(false); };
-
-            btnRsNet.Text = "Network (SMB)...";
-            btnRsNet.SetBounds(534, 24, 100, 27);
-            btnRsNet.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnRsNet.Click += delegate { RestoreFromNetwork(); };
-
-            btnRsBrowse.Text = "Browse...";
-            btnRsBrowse.SetBounds(640, 24, 94, 27);
-            btnRsBrowse.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnRsBrowse.Click += delegate { BrowseRestore(); };
-
-            lblRsKind.SetBounds(12, 56, 722, 32);
-            lblRsKind.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-            lblRsKind.ForeColor = Theme.Sub;
-
-            lblRsEdition.Text = "Edition:";
-            lblRsEdition.SetBounds(12, 95, 70, 18);
-
-            cbRsEdition.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbRsEdition.SetBounds(84, 92, 650, 24);
-            cbRsEdition.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-
-            Label l2 = new Label();
-            l2.Text = "Drive to restore onto - everything on this drive will be erased:";
-            l2.SetBounds(12, 126, 722, 18);
-
-            cbRsDrive.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbRsDrive.SetBounds(12, 144, 722, 24);
-            cbRsDrive.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
-
-            chkRsOption.SetBounds(12, 176, 722, 22);
-
-            chkRsSwap.Text = "Going into a different PC: add this PC's drivers so Windows starts (driver swap)";
-            chkRsSwap.SetBounds(12, 200, 560, 22);
-            chkRsSwap.CheckedChanged += delegate { HardwareSwap.ForRestore.Enabled = chkRsSwap.Checked; };
-            lnkRsSwap.Text = "Choose drivers...";
-            lnkRsSwap.TextAlign = ContentAlignment.MiddleRight;
-            lnkRsSwap.SetBounds(580, 200, 154, 22);
-            lnkRsSwap.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            lnkRsSwap.LinkClicked += delegate { ChooseRestoreDrivers(); };
-
-            Label hint = new Label();
-            hint.Text = "Browse... starts in the IMAGES partition of your boot USB, or a Backups folder.";
-            hint.SetBounds(12, 232, 270, 44);
-            hint.ForeColor = Theme.Sub;
-
-            btnRsOpen.Text = "Restore files...";
-            btnRsOpen.SetBounds(290, 240, 150, 30);
-            btnRsOpen.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnRsOpen.Click += delegate { if (openedChild != null || openedMount != null) ShowFileBrowser(); else StartOpenBackup(); };
-
-            btnRsCheck.Text = "Check this backup";
-            btnRsCheck.SetBounds(446, 240, 132, 30);
-            btnRsCheck.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnRsCheck.Click += delegate { StartCheckBackup(); };
-
-            btnRsStart.Text = "Restore";
-            btnRsStart.SetBounds(584, 240, 150, 30);
-            btnRsStart.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            btnRsStart.Click += delegate { StartRestore(); };
-
-            page.Controls.AddRange(new Control[] { l1, txtRsFile, btnRsNet, btnRsBrowse, lblRsKind, lblRsEdition, cbRsEdition, l2, cbRsDrive,
-                                                   chkRsOption, chkRsSwap, lnkRsSwap, hint, btnRsOpen, btnRsCheck, btnRsStart });
-            UpdateRestoreMode(false);
-            return page;
-        }
-
         private TabPage BuildVentoyTab()
         {
             TabPage page = new TabPage("Boot USB (multi-boot)");
@@ -5178,6 +4954,12 @@ namespace DriveCloner
 
         private void UpdateInfo()
         {
+            UpdateInfoText();
+            RelayoutTaskPages();   // the text under the destination can take one line or three
+        }
+
+        private void UpdateInfoText()
+        {
             DiskInfo s = cbSrc.SelectedItem as DiskInfo;
             DiskInfo d = cbDst.SelectedItem as DiskInfo;
             lblInfo.ForeColor = Theme.Text;
@@ -5847,6 +5629,7 @@ namespace DriveCloner
             cbBkPart.Items.Clear();
             FillBackupParts();
             SuggestBackupPath();
+            RelayoutTaskPages();   // the step cards grow or shrink with what is shown
         }
 
         private void FillBackupDrives(string keep)
@@ -6406,6 +6189,7 @@ namespace DriveCloner
                 cbRsEdition.Items.Clear();
                 editionsFor = "";
             }
+            RelayoutTaskPages();
         }
 
         private void LoadEditions(string path, bool complain)

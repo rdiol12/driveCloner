@@ -8,6 +8,10 @@
  {"click": [46, 140], "double": true, "wait": 5, "shot": "this-pc"},
  {"click": [590, 776], "wait": 3, "shot": "app-from-taskbar"},
  {"click": [214, 145], "wait": 4, "shot": "app-all-tools"},
+ {"click": [233, 185], "wait": 3, "shot": "task-backup"},
+ {"click": [238, 265], "wait": 3, "shot": "task-restore"},
+ {"click": [243, 305], "wait": 3, "shot": "task-copy"},
+ {"click": [214, 145], "wait": 2},
  {"click": [542, 776], "wait": 2},
  {"click": [956, 708], "wait": 2, "shot": "power-menu"},
  {"keys": ["esc"], "wait": 1},
@@ -36,5 +40,11 @@
  {"type": "deleted", "wait": 2, "shot": "undelete-start-search"},
  {"keys": ["ret"], "wait": 10, "shot": "undelete-open"},
  {"click": [1201, 63], "wait": 20, "shot": "undelete-scanned"},
- {"click": [420, 205], "wait": 4, "shot": "undelete-preview"}
+ {"click": [420, 205], "wait": 4, "shot": "undelete-preview"},
+ {"keys": ["alt", "f4"], "wait": 3},
+ {"click": [233, 185], "wait": 3},
+ {"click": [743, 720], "wait": 3, "shot": "task-backup-log"},
+ {"click": [231, 716], "wait": 3, "shot": "task-backup-log-light"},
+ {"click": [238, 265], "wait": 3, "shot": "task-restore-light"},
+ {"click": [243, 305], "wait": 3, "shot": "task-copy-light"}
 ]
