@@ -267,12 +267,16 @@ namespace DriveCloner
             txtLog.Multiline = true;
             txtLog.ReadOnly = true;
             txtLog.ScrollBars = ScrollBars.Vertical;
-            txtLog.Font = new Font("Consolas", Ui.Pt(9f));
-            txtLog.SetBounds(12, 400, 756, 284);
+            txtLog.Font = new Font("Consolas", Ui.Pt(LogFontDefault));
+            txtLog.SetBounds(12, 404, 756, 280);
+
+            logGrip.SetBounds(12, 396, 756, 8);   // drag it to make the log taller or shorter (MainFormLog.cs)
+            logGrip.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+            SetUpLogResize();
             txtLog.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
 
-            Controls.AddRange(new Control[] { tabs, bar, btnCancel, lblStatus, chkShutdown, lnkDetails, lnkCopyLog, txtLog });
-            footer = new Control[] { bar, btnCancel, lblStatus, btnRestart, chkShutdown, lnkDetails, lnkCopyLog };
+            Controls.AddRange(new Control[] { tabs, bar, btnCancel, lblStatus, chkShutdown, lnkDetails, lnkCopyLog, logGrip, txtLog });
+            footer = new Control[] { bar, btnCancel, lblStatus, btnRestart, chkShutdown, lnkDetails, lnkCopyLog, logGrip };
             foreach (Button main in new Button[] { btnBkStart, btnRsStart, btnClone, btnVmStart, btnVtInstall })
                 ((FluentButton)main).Primary = true;   // each page's main action gets the accent colour
 
@@ -376,9 +380,13 @@ namespace DriveCloner
         private void ShowDetails(bool show)
         {
             if (show == detailsShown || footer == null) return;
-            int delta = txtLog.Bottom - lblStatus.Bottom;
+            // Hiding: the log's room goes back to the page. Showing: the log comes back at the height the user dragged it
+            // to (or a default that grows with the window), placed explicitly - a hidden control is not reliably
+            // re-anchored while the window is resized, so its old bounds can't be trusted.
+            int gap = Theme.S(10);   // status row bottom (394) to log top (404), grip in between
+            int delta = show ? gap + LogHeightToShow(tabs.Height - gap) : txtLog.Bottom - lblStatus.Bottom;
             SuspendLayout();
-            if (!show) txtLog.Visible = false;
+            if (!show) txtLog.Visible = logGrip.Visible = false;
             AnchorStyles grow = show ? AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right : AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
             tabs.Anchor = progress.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
             tabs.Height += show ? -delta : delta;
@@ -389,7 +397,13 @@ namespace DriveCloner
                 c.Top += show ? -delta : delta;
                 c.Anchor = (c.Anchor & ~(AnchorStyles.Top | AnchorStyles.Bottom)) | (show ? AnchorStyles.Top : AnchorStyles.Bottom);
             }
-            if (show) txtLog.Visible = true;
+            if (show)
+            {
+                int top = lblStatus.Bottom + gap;
+                txtLog.SetBounds(tabs.Left, top, tabs.Width, Math.Max(Theme.S(LogMinH), ClientSize.Height - Theme.S(12) - top));
+                logGrip.SetBounds(tabs.Left, top - logGrip.Height, tabs.Width, logGrip.Height);
+                txtLog.Visible = logGrip.Visible = true;
+            }
             detailsShown = show;
             lnkDetails.Text = show ? "Hide details" : "Show details";
             ResumeLayout(true);
