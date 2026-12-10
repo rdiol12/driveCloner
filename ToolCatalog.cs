@@ -102,6 +102,7 @@ namespace DriveCloner
             l.Add(Feature(Settings, "Group Policy editor", "policy", Icons.Blue, "action:gpedit", "gpedit for the installed Windows, Home too"));
             l.Add(Feature(Settings, "Registry editor", "registry", Icons.Blue, "action:regedit", "Edit the installed Windows' registry, with undo"));
             l.Add(Feature(Settings, "Services & drivers", "services", Icons.Blue, "action:services", "Turn off a service or driver that breaks startup"));
+            l.Add(Feature(Settings, "Hosts, proxy & DNS", "globe", Icons.Blue, "action:netsettings", "Fix \"no internet\" left by malware or an old setup"));
             l.Add(Feature(Settings, "Startup apps", "startup", Icons.Blue, "action:startupapps", "Stop programs, and malware, starting with Windows"));
             l.Add(Feature(Drivers, "Driver pack", "chip", Icons.Teal, "click:Driver pack...", "Drivers for almost any PC, loaded at boot"));
             l.Add(Feature(Drivers, "Load network drivers", "netcard", Icons.Teal, "action:loaddrivers", "Borrow this PC's network drivers"));

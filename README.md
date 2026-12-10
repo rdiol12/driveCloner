@@ -265,7 +265,7 @@ optionally DISM `/RevertPendingActions` and offline `sfc`. The old boot menu is 
 ## Registry, Group Policy and services of the installed Windows
 
 From the rescue USB, **Start → Registry & Settings** (or All tools) edits the Windows on the PC's drive while it is
-not running. One window, six pages:
+not running. One window, seven pages:
 
 - **Quick fixes**: one switch each for common repairs and settings: detailed startup messages, Fast Startup,
   hibernation, restart after a crash, clearing stuck "pending file operations", UAC, automatic device encryption,
@@ -282,10 +282,17 @@ not running. One window, six pages:
   Manager does it, plus a warning for the places malware hides: a changed Winlogon shell or Userinit, and
   "debugger" redirects (the `sethc.exe` / `utilman.exe` trick).
 - **Registry editor**: SYSTEM, SOFTWARE, .DEFAULT and every account's NTUSER.DAT and UsrClass.dat; edit, add,
-  rename and delete keys and values, find, an address box that takes `HKLM\SYSTEM\CurrentControlSet\...` paths, and
-  `.reg` export / import.
+  rename and delete keys and values, an address box that takes `HKLM\SYSTEM\CurrentControlSet\...` paths, and
+  `.reg` export / import. Search goes through every hive and lists all keys, value names and text data that match;
+  select a result to open it.
+- **Network**: the hosts file (entries that block or redirect Microsoft, Windows Update or antivirus sites are
+  flagged), the proxy of every account and of Windows services (WinHTTP), and each adapter's fixed address, gateway
+  and DNS. Remove one, reset the hosts file, or reset all of it in one step (hosts as Windows comes, no proxy,
+  automatic address and DNS), which fixes most "connected, no internet" problems left by malware.
 - **Changes**: every change can be undone while the window is open. Before the first change to a hive, the whole
-  hive is saved to `DriveCloner-RegBackup\<date>` on that Windows drive; those copies can be put back from here.
+  hive is saved to `DriveCloner-RegBackup\<date>` on that Windows drive. A saved copy can be compared with the
+  registry now (every key and value added, removed or changed since, by you, Windows or a program) and single
+  differences put back, or the whole copy put back.
 
 The hives are loaded with `RegLoadKey` and unloaded when the window closes. CI runs
 `DriveCloner.exe /offreg-selftest <folder> <log>` against a copy of the build machine's registry, and the VM boot
@@ -456,6 +463,7 @@ Restore tab). DISM ships with both full Windows and WinPE, so this works the sam
 | `GroupPolicy.cs` | ADMX/ADML reader, `Registry.pol` / `gpt.ini`, policy state and apply (offline gpedit). |
 | `OfflineTweaks.cs` | Quick fixes, services and drivers, startup apps for an offline Windows. |
 | `OfflineEditorForm.cs`, `OfflineEditorControls.cs`, `OfflineEditorDialogs.cs` | The Registry & policies window. |
+| `OfflineNetwork.cs`, `RegCompare.cs`, `OfflineEditorNetwork.cs` | Network page (hosts, proxy, adapters), comparing a saved registry copy with now, search results. |
 | `OfflineSelfTest.cs` | `/offreg-selftest`, the end-to-end check CI runs on a real registry copy. |
 | `UpdateFix.cs`, `UpdateFixForm.cs` | Fix a bad update: installed updates, added drivers, crash dumps, event logs, fixes. |
 | `UpdateFixSelfTest.cs` | `/updatefix-selftest`, the check CI runs on a copy of the build machine. |
