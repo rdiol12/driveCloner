@@ -78,6 +78,7 @@ namespace DriveCloner
             l.Add(Feature(Backup, "Scheduled backups", "clock", Icons.Teal, "page:Scheduled backups", "Back up automatically on a schedule"));
             l.Add(Feature(Backup, "Restore a backup", "restore", Icons.Orange, "page:Restore a backup", "Put a backup back onto a drive"));
             l.Add(Feature(Backup, "Restore single files", "restore", Icons.Orange, "click:Restore files...", "Copy files out of a backup"));
+            l.Add(Feature(Backup, "Recover deleted files", "recover", Icons.Green, "action:undelete", "Get back files deleted from a drive or USB stick"));
             l.Add(Feature(Backup, "Copy drive to drive", "clone", Icons.Purple, "page:Copy drive to drive", "Sector by sector, so the copy boots"));
             l.Add(Feature(Backup, "Verify a backup", "backup", Icons.Green, "click:Verify against checksum...", "Check a backup against its checksum"));
             l.Add(Feature(Backup, "Image from a VM", "vm", Icons.Teal, "page:Image from a VM", "Sysprep a Hyper-V VM and capture it"));

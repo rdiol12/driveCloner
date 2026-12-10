@@ -80,6 +80,10 @@ namespace DriveCloner
             if (Array.Exists(args, delegate(string a) { return a.Equals("/updatefix-selftest", StringComparison.OrdinalIgnoreCase); }))
                 return UpdateFixSelfTest.RunCli(args);
 
+            // "/undelete-selftest <drive> <expected.txt> <log>": "Recover deleted files" on a drive whose files were just deleted (CI).
+            if (Array.Exists(args, delegate(string a) { return a.Equals("/undelete-selftest", StringComparison.OrdinalIgnoreCase); }))
+                return UndeleteSelfTest.RunCli(args);
+
             // "/offreg-selftest <Windows root> <log>": end-to-end check of the offline registry & policy editor (CI).
             if (Array.Exists(args, delegate(string a) { return a.Equals("/offreg-selftest", StringComparison.OrdinalIgnoreCase); }))
                 return OfflineSelfTest.RunCli(args);
@@ -111,7 +115,7 @@ namespace DriveCloner
                 }
             }
 
-            // The registry & policy tools and "Fix a bad update" from the Start menu open on their own, without the main window.
+            // The registry & policy tools, "Fix a bad update" and "Recover deleted files" from the Start menu open on their own, without the main window.
             foreach (string a in args)
             {
                 if (!a.StartsWith("/open:", StringComparison.OrdinalIgnoreCase)) continue;
@@ -119,6 +123,7 @@ namespace DriveCloner
                 if (editorPage >= 0) { Application.Run(new OfflineEditorForm(editorPage)); return 0; }
                 int fixPage = UpdateFixForm.PageFor(a.Substring(6).Trim('"'));
                 if (fixPage >= 0) { Application.Run(new UpdateFixForm(fixPage)); return 0; }
+                if (a.Substring(6).Trim('"').Equals("action:undelete", StringComparison.OrdinalIgnoreCase)) { Application.Run(new UndeleteForm()); return 0; }
             }
 
             MainForm main = new MainForm();
