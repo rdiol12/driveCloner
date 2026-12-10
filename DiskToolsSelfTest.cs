@@ -864,8 +864,9 @@ namespace DriveCloner
                 PmPart wp = Pm(n).Parts.Find(delegate(PmPart x) { return !x.IsFree && x.Label == "Windows"; });
                 if (wp != null) Dp("select disk " + n + "\r\nselect partition " + wp.Number + "\r\nassign letter=" + w + "\r\n", false);
             }
-            // mbr2gpt moves booting to the new EFI partition and removes the Legacy boot files (\Boot, \bootmgr) on purpose
-            Same(NoLegacyBoot(sw), NoLegacyBoot(Snap(w)), "  Windows " + w + ": (Legacy boot files left out)");
+            // mbr2gpt moves booting to the new EFI partition, removes the Legacy \Boot folder and updates the Windows' SYSTEM
+            // hive for the new disk layout - all on purpose; everything else must be byte for byte the same
+            Same(NoLegacyBoot(sw), NoLegacyBoot(Snap(w)), "  Windows " + w + ": (Legacy boot files and SYSTEM hive left out)");
             log("      Legacy \\bootmgr on " + w + ": after the conversion: " + (File.Exists(w + @":\bootmgr") ? "still there" : "removed"));
         }
 
@@ -874,7 +875,8 @@ namespace DriveCloner
             SortedDictionary<string, string> r = new SortedDictionary<string, string>(StringComparer.OrdinalIgnoreCase);
             foreach (KeyValuePair<string, string> kv in s)
                 if (!kv.Key.StartsWith(@"Boot\", StringComparison.OrdinalIgnoreCase) && !kv.Key.Equals("bootmgr", StringComparison.OrdinalIgnoreCase) &&
-                    !kv.Key.Equals("BOOTNXT", StringComparison.OrdinalIgnoreCase)) r[kv.Key] = kv.Value;
+                    !kv.Key.Equals("BOOTNXT", StringComparison.OrdinalIgnoreCase) &&
+                    !kv.Key.StartsWith(@"Windows\System32\config\SYSTEM", StringComparison.OrdinalIgnoreCase)) r[kv.Key] = kv.Value;
             return r;
         }
 
