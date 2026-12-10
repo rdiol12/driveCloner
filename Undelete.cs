@@ -124,6 +124,16 @@ namespace DriveCloner
     {
         public delegate void Progress(int percent, int found);
 
+        public static Action<string> Trace;   // self-test: raw folder entries of FAT / exFAT
+
+        private static void TraceEntry(string where, byte[] d, int o)
+        {
+            if (Trace == null) return;
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < 32; i++) sb.Append(d[o + i].ToString("x2"));
+            Trace("      " + where + " +" + o + " " + sb);
+        }
+
         public static readonly string[] Kinds = { "Pictures", "Documents", "Videos", "Music", "Archives", "Other" };
 
         public static string KindOf(string ext)
@@ -739,6 +749,7 @@ namespace DriveCloner
                 {
                     scan.Scanned++;
                     byte first = dir[o];
+                    TraceEntry(d.Value, dir, o);
                     if (first == 0) break;   // end of the folder
                     int attr = dir[o + 11];
                     if (attr == 0x0F) { lfn.Add(LfnPart(dir, o)); continue; }
@@ -924,6 +935,7 @@ namespace DriveCloner
                 {
                     scan.Scanned++;
                     int t = dir[o];
+                    TraceEntry(d.Value, dir, o);
                     if (t == 0) break;
                     if (t == 0x81 && bitmap == null && d.Value == "\\")
                     {

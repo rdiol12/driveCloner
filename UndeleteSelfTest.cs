@@ -36,7 +36,9 @@ namespace DriveCloner
             DateTime t0 = DateTime.Now;
             using (VolumeReader v = image ? VolumeReader.OpenImage(drive) : VolumeReader.OpenDrive(drive))
             {
-                DeletedScan s = Undelete.Scan(v, drive, null, null);
+                Undelete.Trace = log;
+                DeletedScan s;
+                try { s = Undelete.Scan(v, drive, null, null); } finally { Undelete.Trace = null; }
                 if (!image) s.Files.AddRange(Undelete.RecycleBin(drive, null));
                 log("      " + drive + " " + s.FileSystem + ", cluster " + s.ClusterSize + ": " + s.Files.Count + " deleted files in " +
                     (DateTime.Now - t0).TotalSeconds.ToString("0.0") + " s (" + s.Scanned + " records)");
