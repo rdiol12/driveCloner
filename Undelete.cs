@@ -737,6 +737,8 @@ namespace DriveCloner
             if (f.Type == "FAT32") root = ChainRanges(fat, f, f.RootCluster, seen);
             else root.Add(new KeyValuePair<long, long>(f.RootStart, f.RootBytes));
             todo.Enqueue(new KeyValuePair<List<KeyValuePair<long, long>>, string>(root, "\\"));
+            // Windows deletes a folder by marking only the folder's own entry: what is inside still looks in use.
+            HashSet<string> gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             int folders = 0;
             while (todo.Count > 0)
             {
@@ -752,6 +754,7 @@ namespace DriveCloner
                     TraceEntry(d.Value, dir, o);
                     if (first == 0) break;   // end of the folder
                     int attr = dir[o + 11];
+                    if (gone.Contains(d.Value) && (attr & 0xC0) != 0) break;   // past the end of a deleted folder
                     if (attr == 0x0F) { lfn.Add(LfnPart(dir, o)); continue; }
                     string longName = LongName(lfn, dir, o);
                     lfn.Clear();
@@ -761,8 +764,8 @@ namespace DriveCloner
                     long cluster = U16(dir, o + 26) | (f.Type == "FAT32" ? (long)U16(dir, o + 20) << 16 : 0);
                     long size = U32(dir, o + 28);
                     bool isDir = (attr & 0x10) != 0;
-                    bool deleted = first == 0xE5;
-                    string name = longName ?? (deleted ? "_" + shortName.Substring(1) : shortName);
+                    bool deleted = first == 0xE5 || gone.Contains(d.Value);
+                    string name = longName ?? (first == 0xE5 ? "_" + shortName.Substring(1) : shortName);
                     if (isDir)
                     {
                         if (cluster < 2 || cluster >= f.Clusters + 2 || seen.Contains(cluster)) continue;
@@ -770,8 +773,12 @@ namespace DriveCloner
                         List<KeyValuePair<long, long>> ranges;
                         if (deleted)
                         {
+                            // its cluster chain is gone: read on from the first cluster (an end marker or junk stops it)
                             seen.Add(cluster);
-                            ranges = new List<KeyValuePair<long, long>> { new KeyValuePair<long, long>(f.Offset(cluster), f.Cs) };
+                            gone.Add(p);
+                            ranges = new List<KeyValuePair<long, long>>();
+                            for (long k = 0; k < 8 && cluster + k < f.Clusters + 2; k++)
+                                ranges.Add(new KeyValuePair<long, long>(f.Offset(cluster + k), f.Cs));
                         }
                         else ranges = ChainRanges(fat, f, cluster, seen);
                         todo.Enqueue(new KeyValuePair<List<KeyValuePair<long, long>>, string>(ranges, p));
@@ -923,6 +930,7 @@ namespace DriveCloner
             Queue<KeyValuePair<List<KeyValuePair<long, long>>, string>> todo = new Queue<KeyValuePair<List<KeyValuePair<long, long>>, string>>();
             todo.Enqueue(new KeyValuePair<List<KeyValuePair<long, long>>, string>(chain(rootCl, false, 0), "\\"));
             HashSet<long> seenDirs = new HashSet<long> { rootCl };
+            HashSet<string> gone = new HashSet<string>(StringComparer.OrdinalIgnoreCase);   // as for FAT
             List<DeletedFile> pending = new List<DeletedFile>();
             int folders = 0;
             while (todo.Count > 0)
@@ -944,15 +952,16 @@ namespace DriveCloner
                         continue;
                     }
                     if ((t & 0x7F) != 0x05) continue;   // file entry (in use 0x85, deleted 0x05)
-                    bool deleted = t == 0x05;
+                    bool setDeleted = t == 0x05;
                     int sec = dir[o + 1];
                     if (sec < 2 || o + (sec + 1) * 32 > dir.Length) continue;
                     int so = o + 32;
                     if ((dir[so] & 0x7F) != 0x40) continue;
                     // a deleted set must be deleted throughout; a live set live throughout
                     bool mixed = false;
-                    for (int k = 1; k <= sec; k++) if (((dir[o + k * 32] & 0x80) != 0) == deleted) mixed = true;
+                    for (int k = 1; k <= sec; k++) if (((dir[o + k * 32] & 0x80) != 0) == setDeleted) mixed = true;
                     if (mixed) continue;
+                    bool deleted = setDeleted || gone.Contains(d.Value);
                     int attr = U16(dir, o + 4);
                     int flags = dir[so + 1], nameLen = dir[so + 3];
                     long validLen = U64(dir, so + 8), dataLen = U64(dir, so + 24);
@@ -973,7 +982,9 @@ namespace DriveCloner
                     {
                         if (first < 2 || first >= clusters + 2 || !seenDirs.Add(first)) continue;
                         List<KeyValuePair<long, long>> r = deleted || noChain ? chain(first, true, Math.Max(dataLen, cs)) : chain(first, false, 0);
-                        todo.Enqueue(new KeyValuePair<List<KeyValuePair<long, long>>, string>(r, d.Value.TrimEnd('\\') + "\\" + nm));
+                        string sub = d.Value.TrimEnd('\\') + "\\" + nm;
+                        if (deleted) gone.Add(sub);
+                        todo.Enqueue(new KeyValuePair<List<KeyValuePair<long, long>>, string>(r, sub));
                         continue;
                     }
                     if (!deleted) continue;
