@@ -94,6 +94,8 @@ namespace DriveCloner
             l.Add(Feature(Boot, "Make a boot USB", "usb", Icons.Pink, "page:Boot USB (multi-boot)", "Multi-boot USB with Ventoy and this rescue"));
             l.Add(Feature(Boot, "Boot on new hardware", "usb", Icons.Pink, "click:Make Windows bootable on new hardware...", "Fix a restored Windows for another PC"));
             l.Add(Feature(Boot, "Repair Legacy (MBR) boot", "usb", Icons.Pink, "click:Set / repair Legacy (MBR) boot...", "Rewrite the boot code of an MBR disk"));
+            l.Add(Feature(Boot, "Fix a bad update", "update", Icons.Pink, "action:updatefix", "Remove the update or driver that broke Windows"));
+            l.Add(Feature(Boot, "Why did it crash?", "bug", Icons.Pink, "action:crashes", "What the blue screen dumps say"));
             l.Add(Feature(Boot, "Repair Windows startup", "usb", Icons.Pink, "click:Repair Windows startup...", "Fix a Windows that no longer starts"));
             l.Add(Feature(Boot, "Restore WIM to a VHDX", "vm", Icons.Teal, "click:Restore WIM to a bootable VHDX (for a VM)...", "Boot a backup in a VM"));
             l.Add(Feature(Settings, "Quick fixes", "wand", Icons.Blue, "action:quickfixes", "One-switch repairs for the installed Windows"));

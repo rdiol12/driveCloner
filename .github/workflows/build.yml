@@ -79,6 +79,58 @@ jobs:
           Get-Content D:\offreg-selftest.log
           if ($p.ExitCode -ne 0) { throw "Offline registry self-test failed (exit code $($p.ExitCode))." }
 
+      # "Fix a bad update", end to end, on the same copy plus this machine's added drivers, the event types the tool
+      # reads (filtered exports of the System and Setup logs) and a real kernel crash dump: a triage dump of this
+      # thread made by Windows without crashing (NtSystemDebugControl GetTriageDump, as Windows Error Reporting does).
+      - name: Test "Fix a bad update" on that copy
+        shell: pwsh
+        run: |
+          $root = 'D:\offwin'
+          New-Item -ItemType Directory -Force "$root\Windows\INF", "$root\Windows\Minidump", "$root\Windows\System32\winevt\Logs" | Out-Null
+          Copy-Item C:\Windows\INF\oem*.inf "$root\Windows\INF\" -ErrorAction SilentlyContinue
+          $ids = '41 19 20 7000 7023 7026 7031 7034 20001'.Split(' ') | ForEach-Object { "EventID=$_" }
+          wevtutil epl System "$root\Windows\System32\winevt\Logs\System.evtx" "/q:*[System[($($ids -join ' or '))]]" /ow:true
+          wevtutil epl Setup "$root\Windows\System32\winevt\Logs\Setup.evtx" "/q:*[System[(EventID=2)]]" /ow:true
+          Add-Type -TypeDefinition @'
+          using System;
+          using System.IO;
+          using System.Runtime.InteropServices;
+          public static class TriageDump
+          {
+              [DllImport("ntdll.dll")] static extern int RtlAdjustPrivilege(int privilege, bool enable, bool thread, out bool was);
+              [DllImport("ntdll.dll")] static extern int NtSystemDebugControl(int command, IntPtr input, int inputLength, IntPtr output, int outputLength, out int returned);
+              [DllImport("kernel32.dll")] static extern IntPtr OpenThread(int access, bool inherit, int id);
+              [DllImport("kernel32.dll")] static extern int GetCurrentThreadId();
+              public static string Make(string path)
+              {
+                  bool was;
+                  RtlAdjustPrivilege(20, true, false, out was);   // SeDebugPrivilege
+                  IntPtr thread = OpenThread(0x1FFFFF, false, GetCurrentThreadId());
+                  IntPtr handles = Marshal.AllocHGlobal(8);
+                  Marshal.WriteIntPtr(handles, thread);
+                  IntPtr input = Marshal.AllocHGlobal(56);
+                  for (int i = 0; i < 56; i += 4) Marshal.WriteInt32(input, i, 0);
+                  Marshal.WriteInt32(input, 4, 0xE2);                 // MANUALLY_INITIATED_CRASH, as a label only
+                  Marshal.WriteInt64(input, 8, 0x1234);
+                  Marshal.WriteInt32(input, 44, 1);                   // one thread handle
+                  Marshal.WriteIntPtr(input, 48, handles);
+                  int size = 8 << 20, got;
+                  IntPtr output = Marshal.AllocHGlobal(size);
+                  int rc = NtSystemDebugControl(29, input, 56, output, size, out got);   // SysDbgGetTriageDump
+                  if (rc != 0) return "NTSTATUS 0x" + rc.ToString("X8");
+                  byte[] b = new byte[got];
+                  Marshal.Copy(output, b, 0, got);
+                  File.WriteAllBytes(path, b);
+                  return "ok, " + got + " bytes";
+              }
+          }
+          '@
+          "Triage dump: " + [TriageDump]::Make("$root\Windows\Minidump\120926-4242-01.dmp")
+          Get-ChildItem "$root\Windows\INF", "$root\Windows\Minidump", "$root\Windows\System32\winevt\Logs" | Format-Table Name, Length
+          $p = Start-Process -FilePath .\DriveCloner.exe -ArgumentList '/updatefix-selftest', $root, 'D:\updatefix-selftest.log' -Wait -PassThru
+          Get-Content D:\updatefix-selftest.log
+          if ($p.ExitCode -ne 0) { throw "Fix a bad update self-test failed (exit code $($p.ExitCode))." }
+
       # The same registry copy on a small disk, so the VM boot test can open it in the rescue USB.
       - name: Put that registry copy on a disk for the VM test
         shell: pwsh
