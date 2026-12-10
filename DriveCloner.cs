@@ -84,6 +84,10 @@ namespace DriveCloner
             if (Array.Exists(args, delegate(string a) { return a.Equals("/undelete-selftest", StringComparison.OrdinalIgnoreCase); }))
                 return UndeleteSelfTest.RunCli(args);
 
+            // "/disktools-selftest <work folder> <log> [partitions] [boot] [bitlocker]": the disk-writing tools on real VHDs (CI).
+            if (Array.Exists(args, delegate(string a) { return a.Equals("/disktools-selftest", StringComparison.OrdinalIgnoreCase); }))
+                return DiskToolsSelfTest.RunCli(args);
+
             // "/offreg-selftest <Windows root> <log>": end-to-end check of the offline registry & policy editor (CI).
             if (Array.Exists(args, delegate(string a) { return a.Equals("/offreg-selftest", StringComparison.OrdinalIgnoreCase); }))
                 return OfflineSelfTest.RunCli(args);
