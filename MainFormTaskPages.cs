@@ -79,6 +79,8 @@ namespace DriveCloner
                 if (p != null) p.Relayout();
         }
 
+        private const string BkSaveNote = "Filled in for you on another drive: the IMAGES partition of your boot USB, or the one with the most free space.";
+
         // Ticks a step once it has an answer, so it is clear what is still missing before the main button.
         private void UpdateStepMarks()
         {
@@ -86,7 +88,20 @@ namespace DriveCloner
             {
                 bkDriveCard.Done = cbBkDrive.SelectedItem != null && (!cbBkPart.Visible || cbBkPart.SelectedItem != null);
                 bkKindCard.Done = rbBkImg.Checked || rbBkWim.Checked || rbBkFiles.Checked;
-                bkSaveCard.Done = txtBkFile.Text.Trim().Length > 0;
+                // Say what is wrong with the save place here, before Start, instead of only in a message box after it.
+                DiskInfo src = cbBkDrive.SelectedItem as DiskInfo;
+                string place = txtBkFile.Text.Trim();
+                string problem = place.Length == 0
+                    ? (src == null ? null : "No other drive to save to. Plug in a USB drive or external disk (it fills in here), or use Network.")
+                    : BackupSaveClash(src, place);
+                string note = problem ?? BkSaveNote;
+                if (note != bkSaveCard.Note || (problem != null) != bkSaveCard.NoteWarns)
+                {
+                    bkSaveCard.Note = note;
+                    bkSaveCard.NoteWarns = problem != null;
+                    bkSaveCard.Invalidate();
+                }
+                bkSaveCard.Done = place.Length > 0 && problem == null;
             }
             if (rsFileCard != null)
             {
@@ -111,7 +126,7 @@ namespace DriveCloner
             cbBkDrive.SelectedIndexChanged += delegate { FillBackupParts(); SuggestBackupPath(); UpdateStepMarks(); };
             lblBkPart.Text = "Partition:";
             cbBkPart.DropDownStyle = ComboBoxStyle.DropDownList;
-            cbBkPart.SelectedIndexChanged += delegate { UpdateStepMarks(); };
+            cbBkPart.SelectedIndexChanged += delegate { SuggestBackupPath(); UpdateStepMarks(); };
 
             bkDriveCard = new StepCard(1, "Choose the drive", "Plug a drive in at any time; the list updates by itself.");
             bkDriveCard.Controls.AddRange(new Control[] { cbBkDrive, lblBkPart, cbBkPart });
@@ -171,7 +186,7 @@ namespace DriveCloner
             btnBkBrowse.Click += delegate { BrowseBackup(); };
             txtBkFile.TextChanged += delegate { UpdateStepMarks(); };
 
-            bkSaveCard = new StepCard(3, "Choose where to save it", "Filled in for you: the IMAGES partition of your boot USB, or the drive with the most free space.");
+            bkSaveCard = new StepCard(3, "Choose where to save it", BkSaveNote);
             bkSaveCard.Controls.AddRange(new Control[] { txtBkFile, btnBkNet, btnBkBrowse });
             bkSaveCard.Arranger = delegate (StepCard c, int w, int y)
             {
