@@ -5707,15 +5707,18 @@ namespace DriveCloner
             string current = txtBkFile.Text.Trim();
             DiskInfo d = cbBkDrive.SelectedItem as DiskInfo;
             string ext = rbBkFiles.Checked ? "" : (rbBkWim.Checked ? ".wim" : (d != null ? Vhd.ExtensionFor(d) : ".vhd"));
+            // A place on the drive being backed up is never kept, even if it was typed or picked earlier for
+            // another drive: it would only fail at Start. A fresh suggestion (always on another drive) replaces it.
+            bool keepCurrent = current.Length > 0 && current != bkSuggested && BackupSaveClash(d, current) == null;
             if (rbBkImg.Checked && chkBkVault.Checked)
             {
-                if (current.Length > 0 && current != bkSuggested && !Path.HasExtension(current)) return;   // a folder the user chose
+                if (keepCurrent && !Path.HasExtension(current)) return;   // a folder the user chose
                 string vf = d == null ? null : SuggestedFolder(d);
                 bkSuggested = vf == null ? "" : VaultFolderFor(vf);
                 txtBkFile.Text = bkSuggested;
                 return;
             }
-            if (current.Length > 0 && current != bkSuggested)
+            if (keepCurrent)
             {
                 try
                 {
@@ -5729,6 +5732,27 @@ namespace DriveCloner
             string path = d == null ? "" : SuggestedFile(d, ext);
             bkSuggested = path;
             txtBkFile.Text = path;
+        }
+
+        // Why the save place cannot work with this source, or null if it can: it is on the drive being backed up
+        // (for a .wim, on the partition being saved - another partition of the same drive is fine).
+        private string BackupSaveClash(DiskInfo source, string place)
+        {
+            if (source == null || string.IsNullOrEmpty(place)) return null;
+            char letter;
+            try { letter = RootLetter(place.Trim().Trim('"')); }
+            catch (Exception) { return null; }
+            if (letter == '\0') return null;
+            if (rbBkWim.Checked)
+            {
+                VolumeItem v = cbBkPart.SelectedItem as VolumeItem;
+                return v != null && v.Letter == letter
+                    ? letter + ": is the partition being saved. Pick a place on another drive or partition with Browse..."
+                    : null;
+            }
+            return HasLetter(source, letter)
+                ? letter + ": is on the drive being backed up. Pick a place on another drive with Browse..."
+                : null;
         }
 
         private static string SafeName(string name)
@@ -5758,13 +5782,17 @@ namespace DriveCloner
 
             string bestRoot = null;
             long bestFree = -1;
+            bool pe = WinPeBuilder.IsWinPe();
+            char running = RunningWindowsLetter();
             foreach (DriveInfo di in DriveInfo.GetDrives())
             {
                 try
                 {
                     if (di.DriveType != DriveType.Fixed && di.DriveType != DriveType.Removable) continue;
                     if (!di.IsReady) continue;
-                    if (HasLetter(source, char.ToUpperInvariant(di.Name[0]))) continue;
+                    char dl = char.ToUpperInvariant(di.Name[0]);
+                    if (HasLetter(source, dl)) continue;
+                    if (pe && dl == running) continue;   // the rescue's own RAM drive (X:) - tiny, and gone at reboot
                     if (string.Equals(di.DriveFormat, "FAT32", StringComparison.OrdinalIgnoreCase)) continue;
                     long free = di.AvailableFreeSpace;
                     if (free > bestFree) { bestFree = free; bestRoot = di.Name; }
